@@ -233,15 +233,15 @@ class MapEditor:
     def _add_polygon(self, geom, feature_index=None):
         coords = [(float(y), float(x)) for x, y in geom.exterior.coords]
         if len(coords) >= 3:
-            self.feature_polygons.append(
-                self.map_widget.set_polygon(
-                    coords,
-                    fill_color="#3388ff",
-                    outline_color="#174a80",
-                    border_width=2,
-                    command=lambda _shape, idx=feature_index: self.select_feature(idx),
-                )
+            shape = self.map_widget.set_polygon(
+                coords,
+                fill_color="#3388ff",
+                outline_color="#174a80",
+                border_width=2,
+                command=lambda _shape, idx=feature_index: self.select_feature(idx),
             )
+            shape.feature_index = feature_index
+            self.feature_polygons.append(shape)
 
     def close_window(self):
         try:
@@ -259,8 +259,9 @@ class MapEditor:
             return
         self.selected_index = feature_index
         for shape in self.feature_polygons:
-            shape.outline_color = "#174a80"
-            shape.border_width = 2
+            selected = getattr(shape, "feature_index", None) == feature_index
+            shape.outline_color = "#ff8c00" if selected else "#174a80"
+            shape.border_width = 4 if selected else 2
             shape.draw()
         self.status_var.set(f"Selected feature {feature_index}. Edit its points or attributes, or delete it.")
         if self.editing_vertices:
@@ -299,12 +300,11 @@ class MapEditor:
             messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
             return
         self.editing_vertices = not self.editing_vertices
+        self.editing_curves = False
         self._clear_vertex_markers()
         self._clear_curve_markers()
         if self.editing_vertices:
             self._show_vertex_markers()
-        if self.editing_curves:
-            self._show_curve_handles()
             self.status_var.set("Drag a round handle to move a polygon corner. Click Edit points again to finish.")
         else:
             self.status_var.set("Point editing finished.")
@@ -372,8 +372,9 @@ class MapEditor:
             if updated.is_valid:
                 self.gdf.at[self.selected_index, self.geometry_name] = updated
                 for shape in self.feature_polygons:
-                    shape.position_list = [(lat, lon) for lon, lat in updated.exterior.coords]
-                    shape.draw()
+                    if getattr(shape, "feature_index", None) == self.selected_index:
+                        shape.position_list = [(lat, lon) for lon, lat in updated.exterior.coords]
+                        shape.draw()
                 self.curve_markers[edge_index].set_position(float(control_lat), float(control_lon))
                 self.status_var.set("Curved boundary updated. Save to keep the change.")
         except Exception:
@@ -419,8 +420,9 @@ class MapEditor:
                 self.gdf.at[self.selected_index, self.geometry_name] = updated
                 self.vertex_markers[vertex_index].set_position(float(lat), float(lon))
                 for shape in self.feature_polygons:
-                    shape.position_list = [(y, x) for x, y in updated.exterior.coords]
-                    shape.draw()
+                    if getattr(shape, "feature_index", None) == self.selected_index:
+                        shape.position_list = [(y, x) for x, y in updated.exterior.coords]
+                        shape.draw()
                 self.status_var.set("Boundary point moved. Save to keep the change.")
         except Exception:
             pass
@@ -577,7 +579,7 @@ class MapEditor:
                         self.gdf.at[feature_index, column] = value
                     self.gdf.at[feature_index, self.geometry_name] = polygon
                     self._redraw_features()
-                    self.selected_index = feature_index
+                    self.select_feature(feature_index)
                 else:
                     new_row = gpd.GeoDataFrame([row], geometry=self.geometry_name, crs="EPSG:4326")
                     self.gdf = gpd.GeoDataFrame(
