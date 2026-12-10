@@ -160,6 +160,8 @@ class MapEditor:
         self.selected_index = None
         self.vertex_markers = []
         self.editing_vertices = False
+        self.curve_markers = []
+        self.editing_curves = False
 
         toolbar = ttk.Frame(self.window, padding=(8, 8, 8, 4))
         toolbar.pack(fill="x")
@@ -172,7 +174,8 @@ class MapEditor:
         ttk.Button(toolbar, text="Cancel", command=self.cancel_drawing).pack(side="left", padx=5)
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=6)
         ttk.Button(toolbar, text="Edit points", command=self.toggle_vertex_edit).pack(side="left")
-        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Curve edge", command=self.toggle_curve_edit).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left")
         ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left")
         ttk.Button(toolbar, text="Save updated GeoJSON…", command=self.save_geojson).pack(side="right")
 
@@ -265,6 +268,7 @@ class MapEditor:
 
     def _redraw_features(self):
         self._clear_vertex_markers()
+        self._clear_curve_markers()
         for obj in self.feature_polygons + self.feature_paths + self.feature_markers:
             try:
                 obj.delete()
@@ -296,11 +300,84 @@ class MapEditor:
             return
         self.editing_vertices = not self.editing_vertices
         self._clear_vertex_markers()
+        self._clear_curve_markers()
         if self.editing_vertices:
             self._show_vertex_markers()
+        if self.editing_curves:
+            self._show_curve_handles()
             self.status_var.set("Drag a round handle to move a polygon corner. Click Edit points again to finish.")
         else:
             self.status_var.set("Point editing finished.")
+
+    def toggle_curve_edit(self):
+        if self.selected_index is None or self.selected_index not in self.gdf.index:
+            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            return
+        self.editing_curves = not self.editing_curves
+        self._clear_curve_markers()
+        if self.editing_curves:
+            self.editing_vertices = False
+            self._clear_vertex_markers()
+            self._show_curve_handles()
+            self.status_var.set("Drag an orange edge handle to pull that boundary into a smooth curve.")
+        else:
+            self.status_var.set("Curve editing finished.")
+
+    def _clear_curve_markers(self):
+        for marker in self.curve_markers:
+            try:
+                marker.delete()
+            except Exception:
+                pass
+        self.curve_markers = []
+
+    def _show_curve_handles(self):
+        geom = self.gdf.loc[self.selected_index, self.geometry_name]
+        if geom is None or geom.geom_type != "Polygon":
+            self.status_var.set("Curve editing currently supports single Polygon features.")
+            return
+        coords = list(geom.exterior.coords)[:-1]
+        for i, start in enumerate(coords):
+            end = coords[(i + 1) % len(coords)]
+            marker = self.map_widget.set_marker(
+                (start[1] + end[1]) / 2, (start[0] + end[0]) / 2,
+                marker_color_circle="#d94801", marker_color_outside="#ffffff",
+            )
+            self.curve_markers.append(marker)
+            for item in (marker.polygon, marker.big_circle):
+                if item:
+                    self.map_widget.canvas.tag_bind(
+                        item, "<B1-Motion>",
+                        lambda event, edge=i: self._drag_curve_handle(edge, event),
+                    )
+
+    def _drag_curve_handle(self, edge_index, event):
+        if not self.editing_curves or self.selected_index is None:
+            return
+        try:
+            control_lon, control_lat = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            geom = self.gdf.loc[self.selected_index, self.geometry_name]
+            coords = list(geom.exterior.coords)[:-1]
+            start, end = coords[edge_index], coords[(edge_index + 1) % len(coords)]
+            curve = []
+            for step in range(13):
+                t = step / 12
+                u = 1 - t
+                curve.append((u*u*start[0] + 2*u*t*control_lon + t*t*end[0],
+                              u*u*start[1] + 2*u*t*control_lat + t*t*end[1]))
+            updated_coords = coords[:edge_index] + curve + coords[edge_index + 2:]
+            if edge_index == len(coords) - 1:
+                updated_coords = coords[:-1] + curve
+            updated = Polygon(updated_coords)
+            if updated.is_valid:
+                self.gdf.at[self.selected_index, self.geometry_name] = updated
+                for shape in self.feature_polygons:
+                    shape.position_list = [(lat, lon) for lon, lat in updated.exterior.coords]
+                    shape.draw()
+                self.curve_markers[edge_index].set_position(float(control_lat), float(control_lon))
+                self.status_var.set("Curved boundary updated. Save to keep the change.")
+        except Exception:
+            pass
 
     def _clear_vertex_markers(self):
         for marker in self.vertex_markers:
