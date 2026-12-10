@@ -284,6 +284,7 @@ class MapEditor:
         self.active_drag_type = None
         self.active_vertex = None
         self.active_curve_edge = None
+        self._editor_click_claimed = False
         self._editor_bindtag = f"GIStoSVGEditor{id(self)}"
         canvas = self.map_widget.canvas
         canvas.bindtags((self._editor_bindtag, *canvas.bindtags()))
@@ -389,7 +390,6 @@ class MapEditor:
             shape = self.map_widget.set_polygon(
                 coords, fill_color="#b9dff5", outline_color="#315b78",
                 border_width=2,
-                command=lambda _shape, idx=feature_index: self.select_feature(idx),
             )
             shape.feature_index = feature_index
             shape.part_index = part_index
@@ -651,6 +651,23 @@ class MapEditor:
                 self.active_curve_edge = index
                 self._begin_curve_drag(index, event)
             return "break"
+
+        # Select polygons from their GIS geometry instead of TkinterMapView's
+        # per-canvas-item click callbacks. Those callbacks can cancel edit mode
+        # before a drag begins, which was the source of the pan-vs-move conflict.
+        try:
+            lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            clicked_point = Point(float(lon), float(lat))
+            for feature_index, geom in self.gdf.geometry.items():
+                if geom is not None and not geom.is_empty and geom.geom_type in ("Polygon", "MultiPolygon"):
+                    if geom.covers(clicked_point):
+                        self.select_feature(feature_index)
+                        self._editor_click_claimed = True
+                        return "break"
+            if self.selected_index is not None:
+                self.deselect_feature()
+        except Exception:
+            pass
         return self.map_widget.mouse_click(event)
 
     def _canvas_mouse_move(self, event):
@@ -671,6 +688,9 @@ class MapEditor:
         return self.map_widget.mouse_move(event)
 
     def _canvas_button_release(self, event):
+        if self._editor_click_claimed:
+            self._editor_click_claimed = False
+            return "break"
         if self.active_drag_type is not None:
             if self.active_drag_type == "vertex":
                 self._finish_vertex_drag(event)
