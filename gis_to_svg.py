@@ -239,7 +239,7 @@ class GIS2SVG:
             self.status.config(text=f"Exported {len(export_gdf):,} features to GeoJSON")
             messagebox.showinfo(
                 "Export finished",
-                f"GeoJSON saved to:\\n{path}\\n\\nFeatures exported: {len(export_gdf):,}\\nCoordinate system: EPSG:4326 (WGS84) when the source CRS is known.",
+                f"GeoJSON saved to:\n{path}\n\nFeatures exported: {len(export_gdf):,}\nCoordinate system: EPSG:4326 (WGS84) when the source CRS is known.",
             )
         except Exception as e:
             messagebox.showerror("GeoJSON export failed", self.error_message(e))
