@@ -37,7 +37,7 @@ class CachedTkinterMapView(TkinterMapView):
     @staticmethod
     def _expiry(headers, now):
         cache_control = headers.get("Cache-Control", "")
-        match = re.search(r"(?:^|,)\\s*max-age\\s*=\\s*(\\d+)", cache_control, re.I)
+        match = re.search(r"(?:^|,)\s*max-age\s*=\s*(\d+)", cache_control, re.I)
         if match:
             return now + int(match.group(1))
         expires = headers.get("Expires")
