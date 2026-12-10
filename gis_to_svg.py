@@ -329,9 +329,16 @@ class GIS2SVG:
                 markup = self.geometry_markup(geom, tx, ty)
                 if markup:
                     meta = f' data-name="{html.escape(str(original), quote=True)}"' if self.metadata_var.get() else ""
-                    elements.append(f'    <g id="{html.escape(element_id, quote=True)}"{meta}>{markup}</g>')
+                    attributes = {str(c): (None if pd.isna(row[c]) else row[c])
+                                  for c in self.gdf.columns if c != self.gdf.geometry.name}
+                    metadata = (
+                        f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
+                        f' data-attributes="{html.escape(json.dumps(attributes, default=str), quote=True)}"'
+                    )
+                    elements.append(f'    <g id="{html.escape(element_id, quote=True)}"{meta}{metadata}>{markup}</g>')
+            crs_wkt = html.escape(self.gdf.crs.to_wkt() if self.gdf.crs is not None else "EPSG:4326", quote=True)
             svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                   '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">\n'
+                   f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs_wkt}">\n'
                    '  <title>GIS layer converted to SVG</title>\n'
                    '  <g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round" stroke-linecap="round">\n'
                    + "\n".join(elements) + '\n  </g>\n</svg>\n')
