@@ -144,7 +144,11 @@ class MapEditor:
         self._vertex_preview = None
 
         self.window = tk.Toplevel(parent)
-        self.window.title("GIS Map Editor")
+        self.window.transient(parent)
+        self.window.title("Civicon | GIS Map Editor")
+        self.window.configure(bg="#f3f6f7")
+        self.window.lift()
+        self.window.focus_force()
         self.window.minsize(800, 560)
         self.settings_path = Path.home() / "AppData" / "Local" / "GIStoSVG" / "map_editor_window.json"
         if not self.settings_path.parent.exists():
@@ -177,6 +181,15 @@ class MapEditor:
         self.curve_base_coords = []
         self.editing_curves = False
 
+        brand = tk.Frame(self.window, bg="#102b3a", padx=16, pady=10)
+        brand.pack(fill="x")
+        tk.Label(brand, text="CIVICON", bg="#102b3a", fg="#ffffff",
+                 font=("Segoe UI", 17, "bold")).pack(side="left")
+        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#102b3a", fg="#62c9c3",
+                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=16)
+        tk.Label(brand, text="AVIATION INFRASTRUCTURE", bg="#102b3a", fg="#c5d2d8",
+                 font=("Segoe UI", 9)).pack(side="right")
+
         toolbar = ttk.Frame(self.window, padding=(8, 8, 8, 4))
         toolbar.pack(fill="x")
         ttk.Button(toolbar, text="Road map", command=self.show_roads).pack(side="left")
@@ -194,15 +207,18 @@ class MapEditor:
         self._add_action_button(toolbar, "curve", "Curve edge", self.toggle_curve_edit)
         ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=3)
         ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Import SVG…", command=self.import_svg).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Save SVG…", command=self.save_svg).pack(side="right", padx=3)
-        ttk.Button(toolbar, text="Save .gdb…", command=self.save_gdb).pack(side="right", padx=3)
-        ttk.Button(toolbar, text="Save GeoJSON…", command=self.save_geojson).pack(side="right")
+        filebar = ttk.Frame(self.window, padding=(8, 0, 8, 5))
+        filebar.pack(fill="x")
+        ttk.Label(filebar, text="FILE").pack(side="left", padx=(0, 8))
+        ttk.Button(filebar, text="Import SVG…", command=self.import_svg).pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save GeoJSON…", command=self.save_geojson).pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save SVG…", command=self.save_svg).pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save File Geodatabase…", command=self.save_gdb).pack(side="left", padx=3)
 
         self.mode_var = tk.StringVar(value="READY  |  Select a polygon or choose a tool")
         self.mode_banner = ttk.Label(
             self.window, textvariable=self.mode_var, padding=(10, 7),
-            foreground="#17324d", background="#e8eef5", font=("Segoe UI", 10, "bold")
+            foreground="#102b3a", background="#dff1ef", font=("Segoe UI", 10, "bold")
         )
         self.mode_banner.pack(fill="x")
         self.status_var = tk.StringVar(value="Tip: select a polygon to see its editable corner points.")
@@ -917,6 +933,7 @@ class MapEditor:
         dialog.title("Edit polygon attributes" if editing_existing else "Enter new shape attributes")
         dialog.geometry("540x620")
         dialog.transient(self.window)
+        dialog.wait_visibility()
         dialog.lift()
         dialog.attributes("-topmost", True)
         dialog.after(250, lambda: dialog.attributes("-topmost", False))
