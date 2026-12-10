@@ -1,6 +1,8 @@
 import io
 import json
 import re
+import html
+import xml.etree.ElementTree as ET
 from contextlib import closing
 import sqlite3
 import threading
@@ -13,7 +15,8 @@ from tkinter import filedialog, messagebox, ttk
 import geopandas as gpd
 import pandas as pd
 import requests
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, MultiPolygon
+from shapely import wkt as shapely_wkt
 from shapely.affinity import translate
 from shapely.ops import nearest_points
 from tkintermapview import TkinterMapView
@@ -125,7 +128,7 @@ class MapEditor:
                     crs="EPSG:4326",
                 )
             elif source_gdf.crs is None:
-                messagebox.showerror("Missing coordinate system", "This layer has no coordinate system. Assign its correct CRS before editing.")
+                self._showerror("Missing coordinate system", "This layer has no coordinate system. Assign its correct CRS before editing.")
                 return
             else:
                 self.gdf = source_gdf.to_crs("EPSG:4326").copy()
@@ -168,6 +171,7 @@ class MapEditor:
         self.feature_markers = []
         self.selected_index = None
         self.vertex_markers = []
+        self.vertex_handles = []
         self.editing_vertices = False
         self.curve_markers = []
         self.curve_base_coords = []
@@ -190,7 +194,10 @@ class MapEditor:
         self._add_action_button(toolbar, "curve", "Curve edge", self.toggle_curve_edit)
         ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=3)
         ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Save updated GeoJSON…", command=self.save_geojson).pack(side="right")
+        ttk.Button(toolbar, text="Import SVG…", command=self.import_svg).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Save SVG…", command=self.save_svg).pack(side="right", padx=3)
+        ttk.Button(toolbar, text="Save .gdb…", command=self.save_gdb).pack(side="right", padx=3)
+        ttk.Button(toolbar, text="Save GeoJSON…", command=self.save_geojson).pack(side="right")
 
         self.mode_var = tk.StringVar(value="READY  |  Select a polygon or choose a tool")
         self.mode_banner = ttk.Label(
@@ -219,24 +226,38 @@ class MapEditor:
         self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
         self.map_widget.add_left_click_map_command(self.map_clicked)
 
-        # Intercept canvas events so edit-handle drags are not treated as map pans.
+        # Editor-first mouse routing: replace the map widget's drag bindings
+        # and explicitly delegate to them only when an edit tool has not claimed input.
         self._handle_items = {}
         self.active_drag_type = None
         self.active_vertex = None
         self.active_curve_edge = None
-        self._editor_bindtag = f"GIStoSVGEditor{id(self)}"
         canvas = self.map_widget.canvas
-        canvas.bindtags((self._editor_bindtag, *canvas.bindtags()))
-        canvas.bind_class(self._editor_bindtag, "<Button-1>", self._canvas_button_press)
-        canvas.bind_class(self._editor_bindtag, "<B1-Motion>", self._canvas_mouse_move)
-        canvas.bind_class(self._editor_bindtag, "<ButtonRelease-1>", self._canvas_button_release)
-        canvas.bind_class(self._editor_bindtag, "<Motion>", self._canvas_hover)
+        for sequence in ("<Button-1>", "<B1-Motion>", "<ButtonRelease-1>"):
+            canvas.unbind(sequence)
+        canvas.bind("<Button-1>", self._canvas_button_press)
+        canvas.bind("<B1-Motion>", self._canvas_mouse_move)
+        canvas.bind("<ButtonRelease-1>", self._canvas_button_release)
+        canvas.bind("<Motion>", self._canvas_hover)
 
         self.attribution = ttk.Label(self.window, text="© OpenStreetMap contributors", anchor="e")
         self.attribution.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=-15)
 
         self.draw_existing_features()
         self.zoom_to_data()
+
+
+    def _showinfo(self, *args, **kwargs):
+        kwargs.setdefault("parent", getattr(self, "window", None))
+        return messagebox.showinfo(*args, **kwargs)
+
+    def _showwarning(self, *args, **kwargs):
+        kwargs.setdefault("parent", getattr(self, "window", None))
+        return messagebox.showwarning(*args, **kwargs)
+
+    def _showerror(self, *args, **kwargs):
+        kwargs.setdefault("parent", getattr(self, "window", None))
+        return messagebox.showerror(*args, **kwargs)
 
     def show_roads(self):
         self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
@@ -299,17 +320,16 @@ class MapEditor:
             self.map_widget.set_position(51.4700, -0.4543)
             self.map_widget.set_zoom(13)
 
-    def _add_polygon(self, geom, feature_index=None):
+    def _add_polygon(self, geom, feature_index=None, part_index=0):
         coords = [(float(y), float(x)) for x, y in geom.exterior.coords]
         if len(coords) >= 3:
             shape = self.map_widget.set_polygon(
-                coords,
-                fill_color="#b9dff5",
-                outline_color="#315b78",
+                coords, fill_color="#b9dff5", outline_color="#315b78",
                 border_width=2,
                 command=lambda _shape, idx=feature_index: self.select_feature(idx),
             )
             shape.feature_index = feature_index
+            shape.part_index = part_index
             self.feature_polygons.append(shape)
 
     def close_window(self):
@@ -503,20 +523,25 @@ class MapEditor:
             except Exception:
                 pass
         self.vertex_markers = []
+        self.vertex_handles = []
 
     def _show_vertex_markers(self):
         geom = self.gdf.loc[self.selected_index, self.geometry_name]
-        if geom is None or geom.geom_type != "Polygon":
-            self.status_var.set("Point editing currently supports single Polygon features.")
+        if geom is None or geom.is_empty:
             return
-        for i, (lon, lat) in enumerate(list(geom.exterior.coords)[:-1]):
-            marker = self.map_widget.set_marker(
-                float(lat), float(lon),
-                marker_color_circle="#facc15",
-                marker_color_outside="#263238",
-            )
-            self.vertex_markers.append(marker)
-            self._register_handle_items(marker, "vertex", i)
+        parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+        if not all(part.geom_type == "Polygon" for part in parts):
+            self.status_var.set("Point editing is available for polygon features.")
+            return
+        self.vertex_handles = []
+        for part_index, part in enumerate(parts):
+            for vertex_index, (lon, lat) in enumerate(list(part.exterior.coords)[:-1]):
+                marker = self.map_widget.set_marker(float(lat), float(lon),
+                    marker_color_circle="#facc15", marker_color_outside="#263238")
+                handle_index = len(self.vertex_markers)
+                self.vertex_markers.append(marker)
+                self.vertex_handles.append((part_index, vertex_index))
+                self._register_handle_items(marker, "vertex", handle_index)
 
     def _register_handle_items(self, marker, handle_type, index):
         # Register both visible canvas shapes belonging to a map marker.
@@ -532,27 +557,29 @@ class MapEditor:
         return None
 
     def _canvas_button_press(self, event):
-        handle = self._find_handle_at(event.x, event.y)
-        if handle is None and self.action_mode == "move" and self.selected_index is not None:
+        if self.action_mode == "move" and self.selected_index is not None:
             try:
                 lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
-                selected_geom = self.gdf.loc[self.selected_index, self.geometry_name]
-                if selected_geom is not None and selected_geom.covers(Point(float(lon), float(lat))):
+                geom = self.gdf.loc[self.selected_index, self.geometry_name]
+                if geom is not None and geom.covers(Point(float(lon), float(lat))):
                     self._begin_polygon_move(event)
                     return "break"
             except Exception:
                 pass
-        if handle is None:
-            return None
-        self.active_drag_type, index = handle
-        self.map_widget.fading_possible = False
-        if self.active_drag_type == "vertex":
-            self.active_vertex = index
-            self._begin_vertex_drag(index, event)
-        else:
-            self.active_curve_edge = index
-            self._begin_curve_drag(index, event)
-        return "break"
+            self.status_var.set("Click inside the selected polygon to move it. Map panning is paused in this mode.")
+            return "break"
+        handle = self._find_handle_at(event.x, event.y)
+        if handle is not None:
+            self.active_drag_type, index = handle
+            self.map_widget.fading_possible = False
+            if self.active_drag_type == "vertex":
+                self.active_vertex = index
+                self._begin_vertex_drag(index, event)
+            else:
+                self.active_curve_edge = index
+                self._begin_curve_drag(index, event)
+            return "break"
+        return self.map_widget.mouse_click(event)
 
     def _canvas_mouse_move(self, event):
         if self.active_drag_type == "vertex" and self.active_vertex is not None:
@@ -564,9 +591,11 @@ class MapEditor:
         if self._move_start is not None:
             self._drag_polygon(event)
             return "break"
+        if self.action_mode == "move":
+            return "break"
         if self.action_mode == "add_vertex":
             self._update_vertex_preview(event)
-        return None
+        return self.map_widget.mouse_move(event)
 
     def _canvas_button_release(self, event):
         if self.active_drag_type is not None:
@@ -584,7 +613,9 @@ class MapEditor:
             self._move_original = None
             self.status_var.set("Polygon repositioned. Save to keep the change.")
             return "break"
-        return None
+        if self.action_mode == "move":
+            return "break"
+        return self.map_widget.mouse_release(event)
 
     def _canvas_hover(self, event):
         if self.action_mode == "add_vertex":
@@ -614,9 +645,11 @@ class MapEditor:
         start_lat, start_lon = self._move_start
         moved = translate(self._move_original, xoff=lon-start_lon, yoff=lat-start_lat)
         self.gdf.at[self.selected_index, self.geometry_name] = moved
+        parts = list(moved.geoms) if moved.geom_type == "MultiPolygon" else [moved]
         for shape in self.feature_polygons:
             if getattr(shape, "feature_index", None) == self.selected_index:
-                shape.position_list = [(y, x) for x, y in moved.exterior.coords]
+                part = parts[getattr(shape, "part_index", 0)]
+                shape.position_list = [(y, x) for x, y in part.exterior.coords]
                 shape.draw()
 
     def _begin_vertex_drag(self, vertex_index, _event=None):
@@ -631,29 +664,35 @@ class MapEditor:
             self.mode_var.set("SELECTED  |  Yellow points are editable corners — drag a point to move it")
         return "break"
 
-    def _drag_vertex(self, vertex_index, event):
+    def _drag_vertex(self, handle_index, event):
         if not self.editing_vertices or self.selected_index is None:
-            return
+            return "break"
         try:
             lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
             geom = self.gdf.loc[self.selected_index, self.geometry_name]
-            coords = list(geom.exterior.coords)[:-1]
+            parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+            part_index, vertex_index = self.vertex_handles[handle_index]
+            coords = list(parts[part_index].exterior.coords)[:-1]
             coords[vertex_index] = (float(lon), float(lat))
-            updated = Polygon(coords)
-            if updated.is_valid:
-                self.gdf.at[self.selected_index, self.geometry_name] = updated
-                marker = self.vertex_markers[vertex_index]
-                self._unregister_handle_items(marker)
-                marker.set_position(float(lat), float(lon))
-                self._register_handle_items(marker, "vertex", vertex_index)
-                for shape in self.feature_polygons:
-                    if getattr(shape, "feature_index", None) == self.selected_index:
-                        shape.position_list = [(y, x) for x, y in updated.exterior.coords]
-                        shape.draw()
-                self.status_var.set("Boundary point moved. Save to keep the change.")
-            return "break"
-        except Exception:
-            return "break"
+            changed_part = Polygon(coords)
+            if not changed_part.is_valid:
+                return "break"
+            parts[part_index] = changed_part
+            updated = MultiPolygon(parts) if geom.geom_type == "MultiPolygon" else changed_part
+            self.gdf.at[self.selected_index, self.geometry_name] = updated
+            marker = self.vertex_markers[handle_index]
+            self._unregister_handle_items(marker)
+            marker.set_position(float(lat), float(lon))
+            self._register_handle_items(marker, "vertex", handle_index)
+            for shape in self.feature_polygons:
+                if getattr(shape, "feature_index", None) == self.selected_index:
+                    part = parts[getattr(shape, "part_index", 0)]
+                    shape.position_list = [(y, x) for x, y in part.exterior.coords]
+                    shape.draw()
+            self.status_var.set("Boundary point moved. Save to keep the change.")
+        except Exception as exc:
+            self.status_var.set(f"Could not move that point: {exc}")
+        return "break"
 
     def draw_existing_features(self):
         for feature_index, row in self.gdf.iterrows():
@@ -663,8 +702,8 @@ class MapEditor:
             if geom.geom_type == "Polygon":
                 self._add_polygon(geom, feature_index)
             elif geom.geom_type == "MultiPolygon":
-                for part in geom.geoms:
-                    self._add_polygon(part, feature_index)
+                for part_index, part in enumerate(geom.geoms):
+                    self._add_polygon(part, feature_index, part_index)
             elif geom.geom_type in ("LineString", "LinearRing"):
                 coords = [(float(y), float(x)) for x, y in geom.coords]
                 if len(coords) >= 2:
@@ -757,18 +796,24 @@ class MapEditor:
 
     def _insert_vertex_at(self, lat, lon):
         geom = self.gdf.loc[self.selected_index, self.geometry_name]
-        point = nearest_points(geom.exterior, Point(lon, lat))[0]
-        coords = list(geom.exterior.coords)[:-1]
+        parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+        click_point = Point(lon, lat)
+        part_index = min(range(len(parts)), key=lambda i: parts[i].exterior.distance(click_point))
+        part = parts[part_index]
+        point = nearest_points(part.exterior, click_point)[0]
+        coords = list(part.exterior.coords)[:-1]
         best_i, best_d = 0, float("inf")
         for i in range(len(coords)):
             d = LineString([coords[i], coords[(i + 1) % len(coords)]]).distance(point)
             if d < best_d:
                 best_i, best_d = i, d
         coords.insert(best_i + 1, (point.x, point.y))
-        updated = Polygon(coords)
-        if not updated.is_valid:
+        updated_part = Polygon(coords)
+        if not updated_part.is_valid:
             self.status_var.set("That point would make the polygon invalid; try another position.")
             return
+        parts[part_index] = updated_part
+        updated = MultiPolygon(parts) if geom.geom_type == "MultiPolygon" else updated_part
         self._push_undo("add polygon vertex")
         selected = self.selected_index
         self.gdf.at[selected, self.geometry_name] = updated
@@ -999,6 +1044,112 @@ class MapEditor:
             self.gdf = self.gdf.drop(columns=[name])
         dialog.destroy()
         self.open_attribute_form(polygon, feature_index)
+
+
+    def import_svg(self):
+        path = filedialog.askopenfilename(parent=self.window, title="Import GIS SVG",
+            filetypes=[("SVG files", "*.svg"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            root = ET.parse(path).getroot()
+            crs_text = root.attrib.get("data-crs-wkt") or root.attrib.get("data-crs") or "EPSG:4326"
+            records = []
+            for node in root.iter():
+                geometry_text = node.attrib.get("data-geometry-wkt")
+                if geometry_text:
+                    row = json.loads(node.attrib.get("data-attributes", "{}"))
+                    row[self.geometry_name] = shapely_wkt.loads(geometry_text)
+                    records.append(row)
+            if not records:
+                raise ValueError("This SVG has no embedded GIS data. The map editor can import SVG files exported by this app; ordinary graphic SVGs do not contain a map location or coordinate system.")
+            imported = gpd.GeoDataFrame(records, geometry=self.geometry_name, crs=crs_text).to_crs("EPSG:4326")
+            self._push_undo("import SVG")
+            self.gdf = imported
+            if "Location Code" not in self.gdf.columns:
+                self.gdf["Location Code"] = None
+            self.selected_index = None
+            self._redraw_features()
+            self.zoom_to_data()
+            self.status_var.set(f"Imported {len(self.gdf):,} features from SVG.")
+            self.mode_var.set("SVG IMPORTED  |  Select a polygon or choose a tool")
+        except Exception as exc:
+            self._showerror("Could not import SVG", str(exc))
+
+    def _svg_geometry_markup(self, geom, tx, ty):
+        if geom is None or geom.is_empty:
+            return ""
+        if geom.geom_type == "Polygon":
+            paths = []
+            for ring in [geom.exterior, *geom.interiors]:
+                pts = [(tx(x), ty(y)) for x, y, *_ in ring.coords]
+                paths.append("M " + " L ".join(f"{x:.3f},{y:.3f}" for x, y in pts) + " Z")
+            return f'<path d="{" ".join(paths)}" fill-rule="evenodd"/>'
+        if geom.geom_type in ("LineString", "LinearRing"):
+            pts = [(tx(x), ty(y)) for x, y, *_ in geom.coords]
+            return '<path d="M ' + " L ".join(f"{x:.3f},{y:.3f}" for x, y in pts) + '" fill="none"/>'
+        if geom.geom_type == "Point":
+            return f'<circle cx="{tx(geom.x):.3f}" cy="{ty(geom.y):.3f}" r="2.5"/>'
+        if hasattr(geom, "geoms"):
+            return "".join(self._svg_geometry_markup(part, tx, ty) for part in geom.geoms)
+        return ""
+
+    def save_svg(self):
+        path = filedialog.asksaveasfilename(parent=self.window, title="Save edited layer as SVG",
+            initialfile="edited_layer.svg", defaultextension=".svg",
+            filetypes=[("SVG files", "*.svg")])
+        if not path:
+            return
+        try:
+            if self.gdf.empty:
+                raise ValueError("There are no features to export.")
+            minx, miny, maxx, maxy = self.gdf.total_bounds
+            dx, dy = max(maxx-minx, 1e-12), max(maxy-miny, 1e-12)
+            scale = min(960.0/dx, 960.0/dy)
+            ox, oy = (1000.0-dx*scale)/2, (1000.0-dy*scale)/2
+            tx = lambda x: ox + (x-minx)*scale
+            ty = lambda y: 1000.0 - (oy + (y-miny)*scale)
+            elements = []
+            for _, row in self.gdf.iterrows():
+                geom = row[self.geometry_name]
+                attrs = {}
+                for col in self.gdf.columns:
+                    if col == self.geometry_name:
+                        continue
+                    value = row[col]
+                    attrs[str(col)] = None if pd.isna(value) else (value.item() if hasattr(value, "item") else value)
+                metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
+                    f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
+                markup = self._svg_geometry_markup(geom, tx, ty)
+                if markup:
+                    elements.append(f"<g{metadata}>{markup}</g>")
+            crs = html.escape(self.gdf.crs.to_wkt() if self.gdf.crs else "EPSG:4326", quote=True)
+            svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\n'
+                '<g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round">\n'
+                + "\n".join(elements) + '\n</g>\n</svg>\n')
+            Path(path).write_text(svg, encoding="utf-8")
+            self.status_var.set(f"Exported {len(elements):,} features to SVG.")
+            self._showinfo("SVG saved", f"Saved editable GIS SVG to:\n{path}")
+        except Exception as exc:
+            self._showerror("Could not save SVG", str(exc))
+
+    def save_gdb(self):
+        path = filedialog.asksaveasfilename(parent=self.window, title="Save updated File Geodatabase",
+            initialfile="edited_layer.gdb", defaultextension=".gdb",
+            filetypes=[("File Geodatabase", "*.gdb")])
+        if not path:
+            return
+        if not path.lower().endswith(".gdb"):
+            path += ".gdb"
+        try:
+            self.gdf.to_file(path, layer=Path(path).stem, driver="OpenFileGDB", index=False)
+            self.status_var.set(f"Saved {len(self.gdf):,} features to {path}")
+            self._showinfo("File Geodatabase saved",
+                f"Saved {len(self.gdf):,} features to:\n{path}\n\nYour original file has not been changed.")
+        except Exception as exc:
+            self._showerror("Could not save File Geodatabase",
+                f"{exc}\n\nThe GDAL build must include write support for OpenFileGDB.")
 
     def save_geojson(self):
         suggested = Path(self.output_base).name if self.output_base else "updated_layer"
