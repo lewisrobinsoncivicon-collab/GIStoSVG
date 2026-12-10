@@ -122,7 +122,7 @@ class MapEditor:
                  "© OpenStreetMap contributors", 19),
         "Aerial": ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
                   "Sources: Esri, Vantor, Earthstar Geographics, and the GIS User Community", 19),
-        "Topographic": ("https://tile.opentopomap.org/{z}/{x}/{y}.png",
+        "Topographic": ("https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
                         "Map data: © OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)", 17),
         "Humanitarian": ("https://tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
                          "© OpenStreetMap contributors, Tiles style by Humanitarian OpenStreetMap Team", 19),
