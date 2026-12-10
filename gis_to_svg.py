@@ -1,12 +1,14 @@
 import html
 import json
 import re
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import geopandas as gpd
 import pandas as pd
+from PIL import Image, ImageTk
 
 from map_editor import MapEditor
 
@@ -47,10 +49,16 @@ class GIS2SVG:
         style.configure("TLabelframe", background="#f3f6f7", foreground="#173746")
         style.configure("TLabelframe.Label", background="#f3f6f7", foreground="#007f7b",
                         font=("Segoe UI", 10, "bold"))
-        style.configure("TButton", padding=(10, 6), background="#ffffff",
-                        foreground="#173746", bordercolor="#cbd8dc")
-        style.map("TButton", background=[("active", "#dff1ef")],
+        style.configure("TButton", padding=(11, 7), background="#ffffff",
+                        foreground="#173746", borderwidth=0, font=("Segoe UI", 9))
+        style.map("TButton", background=[("active", "#e5f3f2"), ("pressed", "#d2e9e7")],
                   foreground=[("active", "#0d5554")])
+        style.configure("Accent.TButton", padding=(13, 8), background="#008f89",
+                        foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.map("Accent.TButton", background=[("active", "#00716d"), ("pressed", "#005e5a")])
+        style.configure("Toolbar.TButton", padding=(10, 7), background="#ffffff",
+                        foreground="#173746", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.map("Toolbar.TButton", background=[("active", "#e5f3f2")])
         style.configure("TCombobox", padding=5)
         self.window_settings = Path.home() / "AppData" / "Local" / "GIStoSVG" / "main_window.json"
         if not self.window_settings.parent.exists():
@@ -85,14 +93,14 @@ class GIS2SVG:
     def build_ui(self):
         main = ttk.Frame(self.root, padding=18)
         main.pack(fill="both", expand=True)
-        brand = tk.Frame(main, bg="#102b3a", padx=18, pady=14)
+        brand = tk.Frame(main, bg="#ffffff", padx=18, pady=12,
+                         highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x", pady=(0, 14))
-        tk.Label(brand, text="CIVICON", bg="#102b3a", fg="#ffffff",
-                 font=("Segoe UI", 21, "bold")).pack(side="left")
-        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#102b3a", fg="#62c9c3",
-                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=16)
-        tk.Label(brand, text="AVIATION INFRASTRUCTURE", bg="#102b3a", fg="#c5d2d8",
-                 font=("Segoe UI", 9)).pack(side="right")
+        self._load_brand_logo(brand, height=46)
+        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#ffffff", fg="#008b87",
+                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=20)
+        tk.Label(brand, text="PROFESSIONAL GIS WORKSPACE", bg="#ffffff", fg="#526773",
+                 font=("Segoe UI", 9, "bold")).pack(side="right")
         ttk.Label(main, text="GIS to SVG Converter", font=("Segoe UI", 18, "bold")).pack(anchor="w")
         ttk.Label(main, text="Convert, edit and export GIS layers using familiar file formats.", wraplength=700).pack(anchor="w", pady=(4, 16))
         f = ttk.LabelFrame(main, text="1. Input", padding=12)
@@ -101,8 +109,9 @@ class GIS2SVG:
         self.file_label.pack(side="top", anchor="w", fill="x", expand=True, pady=(0, 8))
         buttons = ttk.Frame(f)
         buttons.pack(side="top", anchor="w", fill="x")
-        ttk.Button(buttons, text="Choose GeoJSON file…", command=self.choose_geojson).pack(side="left")
-        ttk.Button(buttons, text="Choose .gdb folder…", command=self.choose_gdb).pack(side="left", padx=(8, 0))
+        ttk.Button(buttons, text="Choose GeoJSON", command=self.choose_geojson, style="Toolbar.TButton").pack(side="left")
+        ttk.Button(buttons, text="Choose File Geodatabase", command=self.choose_gdb, style="Toolbar.TButton").pack(side="left", padx=(8, 0))
+        ttk.Button(buttons, text="Import SVG", command=self.import_svg_to_editor, style="Accent.TButton").pack(side="left", padx=(8, 0))
         l = ttk.LabelFrame(main, text="2. Layer", padding=12)
         l.pack(fill="x", pady=5)
         self.layer_var = tk.StringVar()
@@ -129,10 +138,10 @@ class GIS2SVG:
         ttk.Button(outrow, text="Browse…", command=self.choose_output).pack(side="right", padx=(8, 0))
         bottom = ttk.Frame(main)
         bottom.pack(fill="x", pady=(14, 4))
-        ttk.Button(bottom, text="Convert to SVG", command=self.convert).pack(side="left")
-        ttk.Button(bottom, text="Export GeoJSON", command=self.export_geojson).pack(side="left", padx=(8, 0))
-        ttk.Button(bottom, text="Export File Geodatabase", command=self.export_gdb).pack(side="left", padx=(8, 0))
-        ttk.Button(bottom, text="Open Map Editor", command=self.open_map_editor).pack(side="left", padx=(8, 0))
+        ttk.Button(bottom, text="Convert to SVG", command=self.convert, style="Accent.TButton").pack(side="left")
+        ttk.Button(bottom, text="Export GeoJSON", command=self.export_geojson, style="Toolbar.TButton").pack(side="left", padx=(8, 0))
+        ttk.Button(bottom, text="Export File Geodatabase", command=self.export_gdb, style="Toolbar.TButton").pack(side="left", padx=(8, 0))
+        ttk.Button(bottom, text="Open Map Editor", command=self.open_map_editor, style="Toolbar.TButton").pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bottom, text="Ready", foreground="#555")
         self.status.pack(side="left", padx=12)
         ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. For a .gdb layer with no CRS, AirportGrid2007 is assigned automatically (coordinates are not reprojected). GeoJSON CRS information is preserved.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
@@ -281,6 +290,30 @@ class GIS2SVG:
         if hasattr(geom, "geoms"):
             return "".join(self.geometry_markup(part, tx, ty) for part in geom.geoms)
         return ""
+
+
+    def _load_brand_logo(self, parent, height=46):
+        try:
+            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+            logo_path = base / "assets" / "CiviconLogoTransparent.png"
+            image = Image.open(logo_path).convert("RGBA")
+            width = max(1, int(image.width * height / image.height))
+            image = image.resize((width, height), Image.Resampling.LANCZOS)
+            self.brand_logo = ImageTk.PhotoImage(image)
+            tk.Label(parent, image=self.brand_logo, bg="#ffffff", bd=0).pack(side="left")
+        except Exception:
+            tk.Label(parent, text="CIVICON", bg="#ffffff", fg="#102b3a",
+                     font=("Segoe UI", 21, "bold")).pack(side="left")
+
+    def import_svg_to_editor(self):
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Import GIS SVG",
+            filetypes=[("SVG files", "*.svg"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        self.svg_editor = MapEditor(self.root, None, None, self.output_base_path())
+        self.svg_editor.import_svg(path)
 
     def open_map_editor(self):
         """Open the map editor with the loaded layer or an empty editable layer."""
