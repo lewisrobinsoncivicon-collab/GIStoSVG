@@ -1,4 +1,6 @@
 import io
+import base64
+import sys
 import json
 import re
 import html
@@ -20,6 +22,8 @@ from shapely import wkt as shapely_wkt
 from shapely.affinity import translate
 from shapely.ops import nearest_points
 from tkintermapview import TkinterMapView
+from tkintermapview.utility_functions import decimal_to_osm
+from PIL import ImageGrab, Image, ImageTk
 
 
 class CachedTkinterMapView(TkinterMapView):
@@ -113,8 +117,18 @@ class CachedTkinterMapView(TkinterMapView):
 class MapEditor:
     """Simple map editor for adding polygon features to a loaded GIS layer."""
 
-    ROAD_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-    AERIAL_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+    BASEMAPS = {
+        "Road": ("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                 "© OpenStreetMap contributors", 19),
+        "Aerial": ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                  "Sources: Esri, Vantor, Earthstar Geographics, and the GIS User Community", 19),
+        "Topographic": ("https://tile.opentopomap.org/{z}/{x}/{y}.png",
+                        "Map data: © OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)", 17),
+        "Humanitarian": ("https://tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+                         "© OpenStreetMap contributors, Tiles style by Humanitarian OpenStreetMap Team", 19),
+        "Terrain relief": ("https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",
+                           "Sources: Esri, Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, N Robinson, NCEAS, NLS, OS, NMA, Geodatastyrelsen, Rijkswaterstaat, GSA, Geoland, FEMA, Intermap, and the GIS user community", 16),
+    }
 
     def __init__(self, parent, source_gdf, source_path=None, output_base=""):
         self.source_path = source_path
@@ -147,6 +161,21 @@ class MapEditor:
         self.window.transient(parent)
         self.window.title("Civicon | GIS Map Editor")
         self.window.configure(bg="#f3f6f7")
+        style = ttk.Style(self.window)
+        style.configure("Toolbar.TLabel", background="#f3f6f7", foreground="#536975",
+                        font=("Segoe UI", 8, "bold"))
+        style.configure("Toolbar.TButton", padding=(10, 6), background="#ffffff",
+                        foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.map("Toolbar.TButton", background=[("active", "#e5f3f2"), ("pressed", "#d2e9e7")])
+        style.configure("Tool.TButton", padding=(9, 6), background="#ffffff",
+                        foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
+        style.map("Tool.TButton", background=[("active", "#e5f3f2")])
+        style.configure("ToolActive.TButton", padding=(9, 6), background="#008f89",
+                        foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.map("ToolActive.TButton", background=[("active", "#00716d")])
+        style.configure("Accent.TButton", padding=(11, 6), background="#008f89",
+                        foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.map("Accent.TButton", background=[("active", "#00716d")])
         self.window.lift()
         self.window.focus_force()
         self.window.minsize(800, 560)
@@ -181,19 +210,23 @@ class MapEditor:
         self.curve_base_coords = []
         self.editing_curves = False
 
-        brand = tk.Frame(self.window, bg="#102b3a", padx=16, pady=10)
+        brand = tk.Frame(self.window, bg="#ffffff", padx=18, pady=10,
+                         highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x")
-        tk.Label(brand, text="CIVICON", bg="#102b3a", fg="#ffffff",
-                 font=("Segoe UI", 17, "bold")).pack(side="left")
-        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#102b3a", fg="#62c9c3",
-                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=16)
-        tk.Label(brand, text="AVIATION INFRASTRUCTURE", bg="#102b3a", fg="#c5d2d8",
-                 font=("Segoe UI", 9)).pack(side="right")
+        self._load_brand_logo(brand, height=42)
+        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#ffffff", fg="#008b87",
+                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=18)
+        tk.Label(brand, text="PROFESSIONAL GIS WORKSPACE", bg="#ffffff", fg="#526773",
+                 font=("Segoe UI", 9, "bold")).pack(side="right")
 
-        toolbar = ttk.Frame(self.window, padding=(8, 8, 8, 4))
+        toolbar = ttk.Frame(self.window, padding=(10, 9, 10, 5))
         toolbar.pack(fill="x")
-        ttk.Button(toolbar, text="Road map", command=self.show_roads).pack(side="left")
-        ttk.Button(toolbar, text="Aerial", command=self.show_aerial).pack(side="left", padx=(5, 12))
+        ttk.Label(toolbar, text="BACKGROUND", style="Toolbar.TLabel").pack(side="left", padx=(0, 7))
+        self.basemap_var = tk.StringVar(value="Road")
+        self.basemap_combo = ttk.Combobox(toolbar, textvariable=self.basemap_var,
+            values=list(self.BASEMAPS), state="readonly", width=17)
+        self.basemap_combo.pack(side="left", padx=(0, 12))
+        self.basemap_combo.bind("<<ComboboxSelected>>", lambda _e: self.set_basemap(self.basemap_var.get()))
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
         self.action_buttons = {}
         self._add_action_button(toolbar, "draw", "Draw polygon", self.start_drawing)
@@ -210,10 +243,13 @@ class MapEditor:
         filebar = ttk.Frame(self.window, padding=(8, 0, 8, 5))
         filebar.pack(fill="x")
         ttk.Label(filebar, text="FILE").pack(side="left", padx=(0, 8))
-        ttk.Button(filebar, text="Import SVG…", command=self.import_svg).pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save GeoJSON…", command=self.save_geojson).pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save SVG…", command=self.save_svg).pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save File Geodatabase…", command=self.save_gdb).pack(side="left", padx=3)
+        ttk.Button(filebar, text="Import SVG…", command=self.import_svg, style="Toolbar.TButton").pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save GeoJSON…", command=self.save_geojson, style="Toolbar.TButton").pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save SVG…", command=self.save_svg, style="Accent.TButton").pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save File Geodatabase…", command=self.save_gdb, style="Toolbar.TButton").pack(side="left", padx=3)
+        self.include_background_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(filebar, text="Include current map background in SVG",
+                        variable=self.include_background_var).pack(side="left", padx=(16, 4))
 
         self.mode_var = tk.StringVar(value="READY  |  Select a polygon or choose a tool")
         self.mode_banner = ttk.Label(
@@ -239,22 +275,22 @@ class MapEditor:
             user_agent="GIS-to-SVG-Converter/1.0",
         )
         self.map_widget.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
+        self.map_widget.set_tile_server(self.BASEMAPS["Road"][0], max_zoom=self.BASEMAPS["Road"][2])
         self.map_widget.add_left_click_map_command(self.map_clicked)
 
-        # Editor-first mouse routing: replace the map widget's drag bindings
-        # and explicitly delegate to them only when an edit tool has not claimed input.
+        # A first-priority bindtag intercepts edit gestures before TkinterMapView
+        # can interpret them as map drags.
         self._handle_items = {}
         self.active_drag_type = None
         self.active_vertex = None
         self.active_curve_edge = None
+        self._editor_bindtag = f"GIStoSVGEditor{id(self)}"
         canvas = self.map_widget.canvas
-        for sequence in ("<Button-1>", "<B1-Motion>", "<ButtonRelease-1>"):
-            canvas.unbind(sequence)
-        canvas.bind("<Button-1>", self._canvas_button_press)
-        canvas.bind("<B1-Motion>", self._canvas_mouse_move)
-        canvas.bind("<ButtonRelease-1>", self._canvas_button_release)
-        canvas.bind("<Motion>", self._canvas_hover)
+        canvas.bindtags((self._editor_bindtag, *canvas.bindtags()))
+        canvas.bind_class(self._editor_bindtag, "<Button-1>", self._canvas_button_press)
+        canvas.bind_class(self._editor_bindtag, "<B1-Motion>", self._canvas_mouse_move)
+        canvas.bind_class(self._editor_bindtag, "<ButtonRelease-1>", self._canvas_button_release)
+        canvas.bind_class(self._editor_bindtag, "<Motion>", self._canvas_hover)
 
         self.attribution = ttk.Label(self.window, text="© OpenStreetMap contributors", anchor="e")
         self.attribution.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=-15)
@@ -275,33 +311,44 @@ class MapEditor:
         kwargs.setdefault("parent", getattr(self, "window", None))
         return messagebox.showerror(*args, **kwargs)
 
-    def show_roads(self):
-        self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
-        self.attribution.config(text="© OpenStreetMap contributors")
+    def _load_brand_logo(self, parent, height=42):
+        try:
+            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+            logo_path = base / "assets" / "CiviconLogoTransparent.png"
+            image = Image.open(logo_path).convert("RGBA")
+            width = max(1, int(image.width * height / image.height))
+            image = image.resize((width, height), Image.Resampling.LANCZOS)
+            self.brand_logo = ImageTk.PhotoImage(image)
+            tk.Label(parent, image=self.brand_logo, bg="#ffffff", bd=0).pack(side="left")
+        except Exception:
+            tk.Label(parent, text="CIVICON", bg="#ffffff", fg="#102b3a",
+                     font=("Segoe UI", 19, "bold")).pack(side="left")
+
+    def set_basemap(self, name):
+        tile_url, attribution, max_zoom = self.BASEMAPS[name]
+        self.map_widget.set_tile_server(tile_url, max_zoom=max_zoom)
+        self.attribution.config(text=attribution)
+        self.status_var.set(f"{name} background selected.")
         self.mode_var.set("READY  |  Select a polygon or choose a tool")
-        self.status_var.set("Road map selected.")
+
+    def show_roads(self):
+        self.basemap_var.set("Road")
+        self.set_basemap("Road")
 
     def show_aerial(self):
-        self.map_widget.set_tile_server(self.AERIAL_TILES, max_zoom=19)
-        self.attribution.config(
-            text="Sources: Esri, Vantor, Earthstar Geographics, and the GIS User Community"
-        )
-        self.mode_var.set("READY  |  Select a polygon or choose a tool")
-        self.status_var.set("Aerial imagery selected. Imagery availability and detail vary by location.")
+        self.basemap_var.set("Aerial")
+        self.set_basemap("Aerial")
+
 
     def _add_action_button(self, toolbar, key, label, command):
-        button = tk.Button(toolbar, text=label, command=command, relief="raised",
-                           bg="#f0f0f0", padx=7, pady=3, font=("Segoe UI", 9))
-        button.pack(side="left", padx=2)
+        button = ttk.Button(toolbar, text=label, command=command, style="Tool.TButton")
+        button.pack(side="left", padx=3)
         self.action_buttons[key] = button
 
     def _set_action(self, mode):
         self.action_mode = mode
         for key, button in self.action_buttons.items():
-            active = key == mode
-            button.configure(bg="#009e99" if active else "#f0f0f0",
-                             fg="white" if active else "black",
-                             relief="sunken" if active else "raised")
+            button.configure(style="ToolActive.TButton" if key == mode else "Tool.TButton")
 
     def _push_undo(self, label):
         self.undo_stack.append((label, self.gdf.copy(deep=True)))
