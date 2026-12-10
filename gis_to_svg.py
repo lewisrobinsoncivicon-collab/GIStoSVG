@@ -131,6 +131,7 @@ class GIS2SVG:
         bottom.pack(fill="x", pady=(14, 4))
         ttk.Button(bottom, text="Convert to SVG", command=self.convert).pack(side="left")
         ttk.Button(bottom, text="Export GeoJSON", command=self.export_geojson).pack(side="left", padx=(8, 0))
+        ttk.Button(bottom, text="Export File Geodatabase", command=self.export_gdb).pack(side="left", padx=(8, 0))
         ttk.Button(bottom, text="Open Map Editor", command=self.open_map_editor).pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bottom, text="Ready", foreground="#555")
         self.status.pack(side="left", padx=12)
@@ -311,6 +312,32 @@ class GIS2SVG:
             )
         except Exception as e:
             messagebox.showerror("GeoJSON export failed", self.error_message(e))
+
+
+    def export_gdb(self):
+        """Export the selected layer to a new File Geodatabase."""
+        if self.gdf is None:
+            messagebox.showwarning("No data", "Choose a GIS file and load a layer first.", parent=self.root)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root, title="Export File Geodatabase",
+            initialfile="exported_layer.gdb", defaultextension=".gdb",
+            filetypes=[("File Geodatabase", "*.gdb")],
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".gdb"):
+            path += ".gdb"
+        try:
+            self.gdf.to_file(path, layer=Path(path).stem, driver="OpenFileGDB", index=False)
+            self.status.config(text=f"Exported {len(self.gdf):,} features to File Geodatabase")
+            messagebox.showinfo("Export finished",
+                f"File Geodatabase saved to:\n{path}\n\nFeatures exported: {len(self.gdf):,}",
+                parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("File Geodatabase export failed",
+                f"{self.error_message(exc)}\n\nThe GDAL build must include write support for OpenFileGDB.",
+                parent=self.root)
 
     def convert(self):
         if self.gdf is None:
