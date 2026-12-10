@@ -161,6 +161,7 @@ class MapEditor:
         self.vertex_markers = []
         self.editing_vertices = False
         self.curve_markers = []
+        self.curve_base_coords = []
         self.editing_curves = False
 
         toolbar = ttk.Frame(self.window, padding=(8, 8, 8, 4))
@@ -337,6 +338,7 @@ class MapEditor:
             self.status_var.set("Curve editing currently supports single Polygon features.")
             return
         coords = list(geom.exterior.coords)[:-1]
+        self.curve_base_coords = list(coords)
         for i, start in enumerate(coords):
             end = coords[(i + 1) % len(coords)]
             marker = self.map_widget.set_marker(
@@ -350,14 +352,16 @@ class MapEditor:
                         item, "<B1-Motion>",
                         lambda event, edge=i: self._drag_curve_handle(edge, event),
                     )
+                    self.map_widget.canvas.tag_bind(
+                        item, "<ButtonRelease-1>", self._finish_curve_drag,
+                    )
 
     def _drag_curve_handle(self, edge_index, event):
         if not self.editing_curves or self.selected_index is None:
             return
         try:
             control_lon, control_lat = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
-            geom = self.gdf.loc[self.selected_index, self.geometry_name]
-            coords = list(geom.exterior.coords)[:-1]
+            coords = list(self.curve_base_coords)
             start, end = coords[edge_index], coords[(edge_index + 1) % len(coords)]
             curve = []
             for step in range(13):
@@ -377,8 +381,19 @@ class MapEditor:
                         shape.draw()
                 self.curve_markers[edge_index].set_position(float(control_lat), float(control_lon))
                 self.status_var.set("Curved boundary updated. Save to keep the change.")
+            return "break"
         except Exception:
-            pass
+            return "break"
+
+    def _finish_curve_drag(self, _event=None):
+        if self.selected_index is not None and self.selected_index in self.gdf.index:
+            geom = self.gdf.loc[self.selected_index, self.geometry_name]
+            if geom is not None and geom.geom_type == "Polygon":
+                self.curve_base_coords = list(geom.exterior.coords)[:-1]
+                self._clear_curve_markers()
+                if self.editing_curves:
+                    self._show_curve_handles()
+        return "break"
 
     def _clear_vertex_markers(self):
         for marker in self.vertex_markers:
@@ -424,8 +439,9 @@ class MapEditor:
                         shape.position_list = [(y, x) for x, y in updated.exterior.coords]
                         shape.draw()
                 self.status_var.set("Boundary point moved. Save to keep the change.")
+            return "break"
         except Exception:
-            pass
+            return "break"
 
     def draw_existing_features(self):
         for feature_index, row in self.gdf.iterrows():
