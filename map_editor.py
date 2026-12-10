@@ -282,6 +282,14 @@ class MapEditor:
             shape.fill_color = "#009e99" if selected else "#b9dff5"
             shape.border_width = 4 if selected else 2
             shape.draw()
+            if getattr(shape, "canvas_polygon", None):
+                self.map_widget.canvas.itemconfigure(
+                    shape.canvas_polygon,
+                    fill=shape.fill_color,
+                    outline=shape.outline_color,
+                    width=shape.border_width,
+                    stipple="" if selected else "gray25",
+                )
         self._clear_vertex_markers()
         self._clear_curve_markers()
         self.editing_vertices = True
@@ -351,8 +359,14 @@ class MapEditor:
             self.mode_var.set("SELECTED  |  Polygon selected")
             self.status_var.set("Curve editing finished.")
 
+    def _unregister_handle_items(self, marker):
+        for item in (getattr(marker, "polygon", None), getattr(marker, "big_circle", None)):
+            if item:
+                self._handle_items.pop(item, None)
+
     def _clear_curve_markers(self):
         for marker in self.curve_markers:
+            self._unregister_handle_items(marker)
             try:
                 marker.delete()
             except Exception:
@@ -402,7 +416,10 @@ class MapEditor:
                     if getattr(shape, "feature_index", None) == self.selected_index:
                         shape.position_list = [(lat, lon) for lon, lat in updated.exterior.coords]
                         shape.draw()
-                self.curve_markers[edge_index].set_position(float(control_lat), float(control_lon))
+                marker = self.curve_markers[edge_index]
+                self._unregister_handle_items(marker)
+                marker.set_position(float(control_lat), float(control_lon))
+                self._register_handle_items(marker, "curve", edge_index)
                 self.status_var.set("Curved boundary updated. Save to keep the change.")
             return "break"
         except Exception:
@@ -420,6 +437,7 @@ class MapEditor:
 
     def _clear_vertex_markers(self):
         for marker in self.vertex_markers:
+            self._unregister_handle_items(marker)
             try:
                 marker.delete()
             except Exception:
@@ -511,7 +529,10 @@ class MapEditor:
             updated = Polygon(coords)
             if updated.is_valid:
                 self.gdf.at[self.selected_index, self.geometry_name] = updated
-                self.vertex_markers[vertex_index].set_position(float(lat), float(lon))
+                marker = self.vertex_markers[vertex_index]
+                self._unregister_handle_items(marker)
+                marker.set_position(float(lat), float(lon))
+                self._register_handle_items(marker, "vertex", vertex_index)
                 for shape in self.feature_polygons:
                     if getattr(shape, "feature_index", None) == self.selected_index:
                         shape.position_list = [(y, x) for x, y in updated.exterior.coords]
