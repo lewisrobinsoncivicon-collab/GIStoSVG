@@ -1,4 +1,5 @@
 import html
+import json
 import re
 import tkinter as tk
 from pathlib import Path
@@ -33,11 +34,36 @@ class GIS2SVG:
     def __init__(self, root):
         self.root = root
         root.title("GIS to SVG Converter")
-        root.geometry("760x600")
         root.minsize(680, 520)
+        self.window_settings = Path.home() / "AppData" / "Local" / "GIStoSVG" / "main_window.json"
+        if not self.window_settings.parent.exists():
+            self.window_settings = Path.home() / ".gis_to_svg" / "main_window.json"
+        try:
+            saved = json.loads(self.window_settings.read_text(encoding="utf-8"))
+            root.geometry(saved.get("geometry", "760x600"))
+            if saved.get("maximized", True):
+                root.state("zoomed")
+        except Exception:
+            root.geometry("760x600")
+            try:
+                root.state("zoomed")
+            except tk.TclError:
+                pass
+        root.protocol("WM_DELETE_WINDOW", self.close_window)
         self.source = None
         self.gdf = None
         self.build_ui()
+
+    def close_window(self):
+        try:
+            self.window_settings.parent.mkdir(parents=True, exist_ok=True)
+            self.window_settings.write_text(json.dumps({
+                "geometry": self.root.geometry(),
+                "maximized": self.root.state() == "zoomed",
+            }), encoding="utf-8")
+        except Exception:
+            pass
+        self.root.destroy()
 
     def build_ui(self):
         main = ttk.Frame(self.root, padding=18)
