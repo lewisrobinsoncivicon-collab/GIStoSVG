@@ -381,8 +381,16 @@ class GIS2SVG:
                 markup = self.geometry_markup(geom, tx, ty)
                 if markup:
                     meta = f' data-name="{html.escape(str(original), quote=True)}"' if self.metadata_var.get() else ""
-                    attributes = {str(c): (None if pd.isna(row[c]) else row[c])
-                                  for c in self.gdf.columns if c != self.gdf.geometry.name}
+                    attributes = {}
+                    for column in self.gdf.columns:
+                        if column == self.gdf.geometry.name:
+                            continue
+                        value = row[column]
+                        if pd.isna(value):
+                            value = None
+                        elif hasattr(value, "item"):
+                            value = value.item()
+                        attributes[str(column)] = value
                     metadata = (
                         f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
                         f' data-attributes="{html.escape(json.dumps(attributes, default=str), quote=True)}"'
