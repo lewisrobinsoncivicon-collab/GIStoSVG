@@ -58,7 +58,7 @@ class GIS2SVG:
         self.layer_combo.bind("<<ComboboxSelected>>", self.load_layer)
         p = ttk.LabelFrame(main, text="3. Shape naming", padding=12)
         p.pack(fill="x", pady=5)
-        ttk.Label(p, text="Use this attribute value as the SVG element id:").pack(anchor="w")
+        ttk.Label(p, text="Choose an attribute from the selected layer to use as each SVG shape ID:").pack(anchor="w")
         self.field_var = tk.StringVar()
         self.field_combo = ttk.Combobox(p, textvariable=self.field_var, state="readonly")
         self.field_combo.pack(fill="x", pady=(5, 8))
@@ -69,30 +69,40 @@ class GIS2SVG:
         o = ttk.LabelFrame(main, text="4. Output", padding=12)
         o.pack(fill="x", pady=5)
         self.output_var = tk.StringVar()
-        ttk.Entry(o, textvariable=self.output_var).pack(side="left", fill="x", expand=True)
-        ttk.Button(o, text="Browse…", command=self.choose_output).pack(side="right", padx=(8, 0))
+        ttk.Label(o, text="Output folder and filename (without extension):").pack(anchor="w")
+        outrow = ttk.Frame(o)
+        outrow.pack(fill="x", pady=(5, 0))
+        ttk.Entry(outrow, textvariable=self.output_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(outrow, text="Browse…", command=self.choose_output).pack(side="right", padx=(8, 0))
         bottom = ttk.Frame(main)
         bottom.pack(fill="x", pady=(14, 4))
         ttk.Button(bottom, text="Convert to SVG", command=self.convert).pack(side="left")
-        ttk.Button(bottom, text="Export layer to GeoJSON / JSON…", command=self.export_geojson).pack(side="left", padx=(8, 0))
+        ttk.Button(bottom, text="Export GeoJSON", command=self.export_geojson).pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bottom, text="Ready", foreground="#555")
         self.status.pack(side="left", padx=12)
         ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. For a .gdb layer with no CRS, AirportGrid2007 is assigned automatically (coordinates are not reprojected). GeoJSON CRS information is preserved.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
 
+    def output_base_path(self):
+        """Return the chosen output path without a GIS file extension."""
+        value = self.output_var.get().strip()
+        if not value:
+            return ""
+        path = Path(value)
+        if path.suffix.lower() in {".svg", ".geojson", ".json"}:
+            path = path.with_suffix("")
+        return str(path)
+
     def choose_output(self):
-        """Let the user choose the destination SVG file."""
-        initial = self.output_var.get().strip() or "output.svg"
+        """Choose the output folder and base filename once for either export type."""
+        initial = self.output_base_path() or "output"
         path = filedialog.asksaveasfilename(
-            title="Save SVG as",
-            defaultextension=".svg",
+            title="Choose output location and filename",
             initialfile=Path(initial).name,
             initialdir=str(Path(initial).parent) if Path(initial).parent.exists() else None,
-            filetypes=[("SVG files", "*.svg"), ("All files", "*.*")],
+            filetypes=[("All files", "*.*")],
         )
         if path:
-            if not path.lower().endswith(".svg"):
-                path += ".svg"
-            self.output_var.set(path)
+            self.output_var.set(str(Path(path).with_suffix("")) if Path(path).suffix else path)
 
     def choose_geojson(self):
         """Choose an individual GeoJSON/JSON file."""
@@ -123,7 +133,7 @@ class GIS2SVG:
         self.source = path
         self.file_label.config(text=path)
         src = Path(path)
-        self.output_var.set(str(src.with_suffix(".svg") if src.is_file() else src.parent / (src.stem + ".svg")))
+        self.output_var.set(str(src.with_suffix("") if src.is_file() else src.parent / src.stem))
         try:
             self.layers = [str(n) for n in gpd.list_layers(path)["name"]] if src.is_dir() and src.name.lower().endswith(".gdb") else ["(default layer)"]
             if not self.layers:
@@ -152,8 +162,11 @@ class GIS2SVG:
             if not fields:
                 raise ValueError("No attribute fields were found.")
             self.field_combo["values"] = fields
-            self.field_combo.current(0)
-            self.status.config(text=f"{len(self.gdf):,} features loaded{crs_note}")
+            # Prefer Location Code when present, otherwise select the first real field.
+            preferred = next((i for i, field in enumerate(fields)
+                              if field.strip().casefold() == "location code"), 0)
+            self.field_combo.current(preferred)
+            self.status.config(text=f"{len(self.gdf):,} features loaded | {len(fields)} attributes{crs_note}")
         except Exception as e:
             self.gdf = None
             messagebox.showerror("Could not load layer", self.error_message(e))
@@ -219,39 +232,14 @@ class GIS2SVG:
         if self.gdf is None:
             messagebox.showwarning("No data", "Choose a GIS file and load a layer first.")
             return
-        source_name = Path(self.source).stem if self.source else "layer"
-        path = filedialog.asksaveasfilename(
-            title="Export layer to GeoJSON",
-            defaultextension=".geojson",
-            initialfile=f"{source_name}.geojson",
-            filetypes=[("GeoJSON files", "*.geojson"), ("JSON files", "*.json"), ("All files", "*.*")],
-        )
-        if not path:
+        base = self.output_base_path()
+        if not base:
+            messagebox.showwarning("Choose output", "Enter an output folder and filename first.")
             return
-        if Path(path).suffix.lower() not in {".geojson", ".json"}:
-            path += ".geojson"
+        path = base + ".geojson"
         try:
             export_gdf = self.gdf.copy()
-            # Keep the Power BI join key explicit and consistently named.
-            location_code_col = next(
-                (col for col in export_gdf.columns
-                 if str(col).strip().casefold() == "location code"),
-                None,
-            )
-            if location_code_col is None:
-                raise ValueError(
-                    "This layer does not contain a 'Location Code' field. "
-                    "Please check that you have selected the correct GDB layer."
-                )
-            if location_code_col != "Location Code":
-                if "Location Code" in export_gdf.columns:
-                    raise ValueError(
-                        "The layer contains more than one field that could be "
-                        "used as 'Location Code'. Please resolve the duplicate field names."
-                    )
-                export_gdf = export_gdf.rename(columns={location_code_col: "Location Code"})
-            # Keep the original Location Code values and data type unchanged
-            # so they can be matched to the corresponding CSV column.
+            # Export all source attributes unchanged; no particular field name is required.
             # GeoJSON is most interoperable in WGS84 longitude/latitude.
             if export_gdf.crs is not None:
                 export_gdf = export_gdf.to_crs("EPSG:4326")
@@ -260,7 +248,7 @@ class GIS2SVG:
             messagebox.showinfo(
                 "Export finished",
                 f"GeoJSON saved to:\n{path}\n\nFeatures exported: {len(export_gdf):,}"
-                f"\nLocation Code property: included ({location_code_col})"
+                "\nAll source attribute fields have been retained."
                 "\nCoordinate system: EPSG:4326 (WGS84) when the source CRS is known.",
             )
         except Exception as e:
@@ -270,9 +258,11 @@ class GIS2SVG:
         if self.gdf is None:
             messagebox.showwarning("No data", "Choose a GIS file and load a layer first.")
             return
-        output, field = self.output_var.get().strip(), self.field_var.get()
-        if not output.lower().endswith(".svg"):
-            output += ".svg"
+        base, field = self.output_base_path(), self.field_var.get()
+        if not base:
+            messagebox.showwarning("Choose output", "Enter an output folder and filename first.")
+            return
+        output = base + ".svg"
         if not field:
             messagebox.showwarning("Missing property", "Choose the property to use for shape IDs.")
             return
