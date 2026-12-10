@@ -180,7 +180,13 @@ class MapEditor:
         ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left")
         ttk.Button(toolbar, text="Save updated GeoJSON…", command=self.save_geojson).pack(side="right")
 
-        self.status_var = tk.StringVar(value="Ready. Choose Draw polygon, then click around the map.")
+        self.mode_var = tk.StringVar(value="READY  |  Select a polygon or choose a tool")
+        self.mode_banner = ttk.Label(
+            self.window, textvariable=self.mode_var, padding=(10, 7),
+            foreground="#17324d", background="#e8eef5", font=("Segoe UI", 10, "bold")
+        )
+        self.mode_banner.pack(fill="x")
+        self.status_var = tk.StringVar(value="Tip: select a polygon to see its editable corner points.")
         ttk.Label(self.window, textvariable=self.status_var, padding=(9, 3)).pack(fill="x")
 
         cache_dir = Path.home() / "AppData" / "Local" / "GIStoSVG"
@@ -210,6 +216,7 @@ class MapEditor:
     def show_roads(self):
         self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
         self.attribution.config(text="© OpenStreetMap contributors")
+        self.mode_var.set("READY  |  Select a polygon or choose a tool")
         self.status_var.set("Road map selected.")
 
     def show_aerial(self):
@@ -217,6 +224,7 @@ class MapEditor:
         self.attribution.config(
             text="Sources: Esri, Vantor, Earthstar Geographics, and the GIS User Community"
         )
+        self.mode_var.set("READY  |  Select a polygon or choose a tool")
         self.status_var.set("Aerial imagery selected. Imagery availability and detail vary by location.")
 
     def zoom_to_data(self):
@@ -236,8 +244,8 @@ class MapEditor:
         if len(coords) >= 3:
             shape = self.map_widget.set_polygon(
                 coords,
-                fill_color="#3388ff",
-                outline_color="#174a80",
+                fill_color="#b9dff5",
+                outline_color="#315b78",
                 border_width=2,
                 command=lambda _shape, idx=feature_index: self.select_feature(idx),
             )
@@ -261,12 +269,17 @@ class MapEditor:
         self.selected_index = feature_index
         for shape in self.feature_polygons:
             selected = getattr(shape, "feature_index", None) == feature_index
-            shape.outline_color = "#ff8c00" if selected else "#174a80"
+            shape.outline_color = "#0057b8" if selected else "#315b78"
+            shape.fill_color = "#8fd3ff" if selected else "#b9dff5"
             shape.border_width = 4 if selected else 2
             shape.draw()
-        self.status_var.set(f"Selected feature {feature_index}. Edit its points or attributes, or delete it.")
-        if self.editing_vertices:
-            self._show_vertex_markers()
+        self._clear_vertex_markers()
+        self._clear_curve_markers()
+        self.editing_vertices = True
+        self.editing_curves = False
+        self._show_vertex_markers()
+        self.mode_var.set("SELECTED  |  Yellow points are editable corners — drag a point to move it")
+        self.status_var.set(f"Selected feature {feature_index}. Choose Edit points, Curve edge, Edit attributes or Delete polygon.")
 
     def _redraw_features(self):
         self._clear_vertex_markers()
@@ -288,6 +301,7 @@ class MapEditor:
         self.gdf = self.gdf.drop(index=self.selected_index).reset_index(drop=True)
         self.selected_index = None
         self._redraw_features()
+        self.mode_var.set("READY  |  Select a polygon or choose a tool")
         self.status_var.set("Feature deleted from the working copy. Save to keep the change.")
 
     def edit_selected_attributes(self):
@@ -306,8 +320,10 @@ class MapEditor:
         self._clear_curve_markers()
         if self.editing_vertices:
             self._show_vertex_markers()
-            self.status_var.set("Drag a round handle to move a polygon corner. Click Edit points again to finish.")
+            self.mode_var.set("MOVE POINTS  |  Yellow handles are polygon corners — drag to move")
+            self.status_var.set("Drag a yellow corner handle. The map will not pan while you drag a handle.")
         else:
+            self.mode_var.set("SELECTED  |  Polygon selected")
             self.status_var.set("Point editing finished.")
 
     def toggle_curve_edit(self):
@@ -320,8 +336,10 @@ class MapEditor:
             self.editing_vertices = False
             self._clear_vertex_markers()
             self._show_curve_handles()
-            self.status_var.set("Drag an orange edge handle to pull that boundary into a smooth curve.")
+            self.mode_var.set("CURVE EDIT  |  Purple handles reshape an edge — drag one and release")
+            self.status_var.set("Drag a purple edge handle to reshape that boundary. Release to finish.")
         else:
+            self.mode_var.set("SELECTED  |  Polygon selected")
             self.status_var.set("Curve editing finished.")
 
     def _clear_curve_markers(self):
@@ -343,11 +361,15 @@ class MapEditor:
             end = coords[(i + 1) % len(coords)]
             marker = self.map_widget.set_marker(
                 (start[1] + end[1]) / 2, (start[0] + end[0]) / 2,
-                marker_color_circle="#d94801", marker_color_outside="#ffffff",
+                marker_color_circle="#8b5cf6", marker_color_outside="#ffffff",
             )
             self.curve_markers.append(marker)
             for item in (marker.polygon, marker.big_circle):
                 if item:
+                    self.map_widget.canvas.tag_bind(
+                        item, "<Button-1>",
+                        lambda event, edge=i: self._begin_curve_drag(edge, event),
+                    )
                     self.map_widget.canvas.tag_bind(
                         item, "<B1-Motion>",
                         lambda event, edge=i: self._drag_curve_handle(edge, event),
@@ -355,6 +377,10 @@ class MapEditor:
                     self.map_widget.canvas.tag_bind(
                         item, "<ButtonRelease-1>", self._finish_curve_drag,
                     )
+
+    def _begin_curve_drag(self, edge_index, _event=None):
+        self.mode_var.set("RESHAPING EDGE  |  Drag the purple handle; release to finish")
+        return "break"
 
     def _drag_curve_handle(self, edge_index, event):
         if not self.editing_curves or self.selected_index is None:
@@ -411,16 +437,34 @@ class MapEditor:
         for i, (lon, lat) in enumerate(list(geom.exterior.coords)[:-1]):
             marker = self.map_widget.set_marker(
                 float(lat), float(lon),
-                marker_color_circle="#ff8c00",
-                marker_color_outside="#ffffff",
+                marker_color_circle="#facc15",
+                marker_color_outside="#263238",
             )
             self.vertex_markers.append(marker)
             for item in (marker.polygon, marker.big_circle):
                 if item:
                     self.map_widget.canvas.tag_bind(
+                        item, "<Button-1>",
+                        lambda event, vertex=i: self._begin_vertex_drag(vertex, event),
+                    )
+                    self.map_widget.canvas.tag_bind(
                         item, "<B1-Motion>",
                         lambda event, vertex=i: self._drag_vertex(vertex, event),
                     )
+                    self.map_widget.canvas.tag_bind(
+                        item, "<ButtonRelease-1>", self._finish_vertex_drag,
+                    )
+
+    def _begin_vertex_drag(self, vertex_index, _event=None):
+        self.active_vertex = vertex_index
+        self.mode_var.set("MOVING POINT  |  Drag the yellow handle; release to finish")
+        return "break"
+
+    def _finish_vertex_drag(self, _event=None):
+        self.active_vertex = None
+        if self.selected_index is not None:
+            self.mode_var.set("SELECTED  |  Yellow points are editable corners — drag a point to move it")
+        return "break"
 
     def _drag_vertex(self, vertex_index, event):
         if not self.editing_vertices or self.selected_index is None:
@@ -471,7 +515,8 @@ class MapEditor:
     def start_drawing(self):
         self.cancel_drawing()
         self.drawing = True
-        self.status_var.set("Click each corner, then click the first point again to close the polygon.")
+        self.mode_var.set("DRAWING  |  Click boundary points; click the first point again to close")
+        self.status_var.set("Click around the boundary. The first point is marked; click it again to finish.")
 
     def map_clicked(self, coordinates):
         if not self.drawing:
@@ -533,6 +578,7 @@ class MapEditor:
             )
             return
         self.cancel_drawing()
+        self.mode_var.set("NEW POLYGON  |  Enter its attributes")
         self.open_attribute_form(polygon)
 
     def open_attribute_form(self, polygon, feature_index=None):
