@@ -53,9 +53,9 @@ class GIS2SVG:
                         foreground="#173746", borderwidth=0, font=("Segoe UI", 9))
         style.map("TButton", background=[("active", "#e5f3f2"), ("pressed", "#d2e9e7")],
                   foreground=[("active", "#0d5554")])
-        style.configure("Accent.TButton", padding=(13, 8), background="#008f89",
-                        foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
-        style.map("Accent.TButton", background=[("active", "#00716d"), ("pressed", "#005e5a")])
+        style.configure("Accent.TButton", padding=(13, 8), background="#ffffff",
+                        foreground="#173746", borderwidth=0, font=("Segoe UI", 9))
+        style.map("Accent.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
         style.configure("Toolbar.TButton", padding=(10, 7), background="#ffffff",
                         foreground="#173746", borderwidth=0, font=("Segoe UI", 9, "bold"))
         style.map("Toolbar.TButton", background=[("active", "#e5f3f2")])
