@@ -271,6 +271,9 @@ class MapEditor:
             self.undo_stack.pop(0)
 
     def undo(self):
+        if self.drawing and self.draw_points:
+            self.undo_point()
+            return
         if not self.undo_stack:
             self.status_var.set("There is nothing to undo yet.")
             return
@@ -514,7 +517,7 @@ class MapEditor:
 
     def _find_handle_at(self, x, y):
         # A forgiving hit area makes the small handles easier to grab.
-        for item in reversed(self.map_widget.canvas.find_overlapping(x - 10, y - 10, x + 10, y + 10)):
+        for item in reversed(self.map_widget.canvas.find_overlapping(x - 18, y - 42, x + 18, y + 12)):
             if item in self._handle_items:
                 return self._handle_items[item]
         return None
@@ -673,6 +676,12 @@ class MapEditor:
 
     def cancel_action(self, keep_selection=False):
         self.cancel_drawing()
+        if self._vertex_preview is not None:
+            try:
+                self._vertex_preview.delete()
+            except Exception:
+                pass
+            self._vertex_preview = None
         self.editing_vertices = False
         self.editing_curves = False
         self._clear_vertex_markers()
@@ -749,7 +758,15 @@ class MapEditor:
             return
         if not self.drawing:
             if self.selected_index is not None:
-                self.deselect_feature()
+                clicked = Point(float(coordinates[1]), float(coordinates[0]))
+                inside_any = False
+                for geom in self.gdf.geometry:
+                    if geom is not None and not geom.is_empty and geom.geom_type in ("Polygon", "MultiPolygon"):
+                        if geom.covers(clicked):
+                            inside_any = True
+                            break
+                if not inside_any:
+                    self.deselect_feature()
             return
         lat, lon = float(coordinates[0]), float(coordinates[1])
         if len(self.draw_points) >= 3:
