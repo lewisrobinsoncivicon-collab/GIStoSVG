@@ -135,7 +135,7 @@ class MapEditor:
             if "Location Code" not in self.gdf.columns:
                 self.gdf["Location Code"] = None
         except Exception as exc:
-            messagebox.showerror("Could not prepare map", str(exc))
+            self._showerror("Could not prepare map", str(exc))
             return
         self.undo_stack = []
         self.action_mode = None
@@ -346,6 +346,10 @@ class MapEditor:
             )
             shape.feature_index = feature_index
             shape.part_index = part_index
+            # TkinterMapView's default hand cursor conflicts with the editor's
+            # move cursor, so hover feedback is controlled by this editor.
+            self.map_widget.canvas.tag_unbind(shape.canvas_polygon, "<Enter>")
+            self.map_widget.canvas.tag_unbind(shape.canvas_polygon, "<Leave>")
             self.feature_polygons.append(shape)
 
     def close_window(self):
@@ -627,6 +631,8 @@ class MapEditor:
         if self._move_start is not None:
             self._move_start = None
             self._move_original = None
+            self.map_widget.fading_possible = True
+            self.map_widget.canvas.configure(cursor="")
             self.status_var.set("Polygon repositioned. Save to keep the change.")
             return "break"
         if self.action_mode == "move":
@@ -652,6 +658,8 @@ class MapEditor:
         self._push_undo("move polygon")
         self._move_start = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
         self._move_original = self.gdf.loc[self.selected_index, self.geometry_name]
+        self.map_widget.fading_possible = False
+        self.map_widget.canvas.configure(cursor="fleur")
         self.mode_var.set("MOVE POLYGON  |  Drag to reposition without changing its shape")
 
     def _drag_polygon(self, event):
@@ -789,7 +797,7 @@ class MapEditor:
             return
         geom = self.gdf.loc[self.selected_index, self.geometry_name]
         if geom is None or geom.geom_type != "Polygon":
-            messagebox.showinfo("Select a polygon", "Add point currently supports single Polygon features.")
+            messagebox.showinfo("Select a polygon", "Add point is available for Polygon and MultiPolygon features.")
             return
         self.cancel_action(keep_selection=True)
         self._set_action("add_vertex")
