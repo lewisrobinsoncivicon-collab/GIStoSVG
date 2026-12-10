@@ -1,0 +1,46 @@
+name: Build Windows GIS to SVG EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install geopandas pyogrio pyinstaller
+
+      - name: Build standalone Windows executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name GIS_to_SVG_Converter `
+            --collect-all geopandas `
+            --collect-all pyogrio `
+            --collect-all pyproj `
+            --collect-all shapely `
+            gis_to_svg.py
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: GIS_to_SVG_Converter-Windows-x64
+          path: dist/GIS_to_SVG_Converter.exe
+          if-no-files-found: error
+          retention-days: 30
