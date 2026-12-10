@@ -33,8 +33,24 @@ AIRPORTGRID2007_WKT = '''PROJCRS["AirportGrid2007",
 class GIS2SVG:
     def __init__(self, root):
         self.root = root
-        root.title("GIS to SVG Converter")
+        root.title("Civicon | GIS to SVG Converter")
         root.minsize(680, 520)
+        root.configure(bg="#f3f6f7")
+        style = ttk.Style(root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("TFrame", background="#f3f6f7")
+        style.configure("TLabel", background="#f3f6f7", foreground="#173746")
+        style.configure("TLabelframe", background="#f3f6f7", foreground="#173746")
+        style.configure("TLabelframe.Label", background="#f3f6f7", foreground="#007f7b",
+                        font=("Segoe UI", 10, "bold"))
+        style.configure("TButton", padding=(10, 6), background="#ffffff",
+                        foreground="#173746", bordercolor="#cbd8dc")
+        style.map("TButton", background=[("active", "#dff1ef")],
+                  foreground=[("active", "#0d5554")])
+        style.configure("TCombobox", padding=5)
         self.window_settings = Path.home() / "AppData" / "Local" / "GIStoSVG" / "main_window.json"
         if not self.window_settings.parent.exists():
             self.window_settings = Path.home() / ".gis_to_svg" / "main_window.json"
@@ -68,8 +84,16 @@ class GIS2SVG:
     def build_ui(self):
         main = ttk.Frame(self.root, padding=18)
         main.pack(fill="both", expand=True)
-        ttk.Label(main, text="GIS to SVG Converter", font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        ttk.Label(main, text="Convert GeoJSON or File Geodatabase layers to SVG, using a property you choose for each shape's ID.", wraplength=700).pack(anchor="w", pady=(4, 16))
+        brand = tk.Frame(main, bg="#102b3a", padx=18, pady=14)
+        brand.pack(fill="x", pady=(0, 14))
+        tk.Label(brand, text="CIVICON", bg="#102b3a", fg="#ffffff",
+                 font=("Segoe UI", 21, "bold")).pack(side="left")
+        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#102b3a", fg="#62c9c3",
+                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=16)
+        tk.Label(brand, text="AVIATION INFRASTRUCTURE", bg="#102b3a", fg="#c5d2d8",
+                 font=("Segoe UI", 9)).pack(side="right")
+        ttk.Label(main, text="GIS to SVG Converter", font=("Segoe UI", 18, "bold")).pack(anchor="w")
+        ttk.Label(main, text="Convert, edit and export GIS layers using familiar file formats.", wraplength=700).pack(anchor="w", pady=(4, 16))
         f = ttk.LabelFrame(main, text="1. Input", padding=12)
         f.pack(fill="x", pady=5)
         self.file_label = ttk.Label(f, text="No input selected", wraplength=510)
