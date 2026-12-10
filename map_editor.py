@@ -207,6 +207,15 @@ class MapEditor:
         self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
         self.map_widget.add_left_click_map_command(self.map_clicked)
 
+        # Intercept canvas events so edit-handle drags are not treated as map pans.
+        self._handle_items = {}
+        self.active_drag_type = None
+        self.active_vertex = None
+        self.active_curve_edge = None
+        self.map_widget.canvas.bind("<Button-1>", self._canvas_button_press)
+        self.map_widget.canvas.bind("<B1-Motion>", self._canvas_mouse_move)
+        self.map_widget.canvas.bind("<ButtonRelease-1>", self._canvas_button_release)
+
         self.attribution = ttk.Label(self.window, text="© OpenStreetMap contributors", anchor="e")
         self.attribution.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=-15)
 
@@ -269,8 +278,8 @@ class MapEditor:
         self.selected_index = feature_index
         for shape in self.feature_polygons:
             selected = getattr(shape, "feature_index", None) == feature_index
-            shape.outline_color = "#0057b8" if selected else "#315b78"
-            shape.fill_color = "#8fd3ff" if selected else "#b9dff5"
+            shape.outline_color = "#006f6b" if selected else "#315b78"
+            shape.fill_color = "#009e99" if selected else "#b9dff5"
             shape.border_width = 4 if selected else 2
             shape.draw()
         self._clear_vertex_markers()
@@ -364,19 +373,7 @@ class MapEditor:
                 marker_color_circle="#8b5cf6", marker_color_outside="#ffffff",
             )
             self.curve_markers.append(marker)
-            for item in (marker.polygon, marker.big_circle):
-                if item:
-                    self.map_widget.canvas.tag_bind(
-                        item, "<Button-1>",
-                        lambda event, edge=i: self._begin_curve_drag(edge, event),
-                    )
-                    self.map_widget.canvas.tag_bind(
-                        item, "<B1-Motion>",
-                        lambda event, edge=i: self._drag_curve_handle(edge, event),
-                    )
-                    self.map_widget.canvas.tag_bind(
-                        item, "<ButtonRelease-1>", self._finish_curve_drag,
-                    )
+            self._register_handle_items(marker, "curve", i)
 
     def _begin_curve_drag(self, edge_index, _event=None):
         self.mode_var.set("RESHAPING EDGE  |  Drag the purple handle; release to finish")
@@ -386,7 +383,7 @@ class MapEditor:
         if not self.editing_curves or self.selected_index is None:
             return
         try:
-            control_lon, control_lat = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            control_lat, control_lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
             coords = list(self.curve_base_coords)
             start, end = coords[edge_index], coords[(edge_index + 1) % len(coords)]
             curve = []
@@ -441,19 +438,56 @@ class MapEditor:
                 marker_color_outside="#263238",
             )
             self.vertex_markers.append(marker)
-            for item in (marker.polygon, marker.big_circle):
-                if item:
-                    self.map_widget.canvas.tag_bind(
-                        item, "<Button-1>",
-                        lambda event, vertex=i: self._begin_vertex_drag(vertex, event),
-                    )
-                    self.map_widget.canvas.tag_bind(
-                        item, "<B1-Motion>",
-                        lambda event, vertex=i: self._drag_vertex(vertex, event),
-                    )
-                    self.map_widget.canvas.tag_bind(
-                        item, "<ButtonRelease-1>", self._finish_vertex_drag,
-                    )
+            self._register_handle_items(marker, "vertex", i)
+
+    def _register_handle_items(self, marker, handle_type, index):
+        # Register both visible canvas shapes belonging to a map marker.
+        for item in (getattr(marker, "polygon", None), getattr(marker, "big_circle", None)):
+            if item:
+                self._handle_items[item] = (handle_type, index)
+
+    def _find_handle_at(self, x, y):
+        # A forgiving hit area makes the small handles easier to grab.
+        for item in reversed(self.map_widget.canvas.find_overlapping(x - 10, y - 10, x + 10, y + 10)):
+            if item in self._handle_items:
+                return self._handle_items[item]
+        return None
+
+    def _canvas_button_press(self, event):
+        handle = self._find_handle_at(event.x, event.y)
+        if handle is None:
+            return self.map_widget.mouse_click(event)
+        self.active_drag_type, index = handle
+        self.map_widget.fading_possible = False
+        if self.active_drag_type == "vertex":
+            self.active_vertex = index
+            self._begin_vertex_drag(index, event)
+        else:
+            self.active_curve_edge = index
+            self._begin_curve_drag(index, event)
+        return "break"
+
+    def _canvas_mouse_move(self, event):
+        if self.active_drag_type == "vertex" and self.active_vertex is not None:
+            self._drag_vertex(self.active_vertex, event)
+            return "break"
+        if self.active_drag_type == "curve" and self.active_curve_edge is not None:
+            self._drag_curve_handle(self.active_curve_edge, event)
+            return "break"
+        return self.map_widget.mouse_move(event)
+
+    def _canvas_button_release(self, event):
+        if self.active_drag_type is not None:
+            if self.active_drag_type == "vertex":
+                self._finish_vertex_drag(event)
+            else:
+                self._finish_curve_drag(event)
+            self.active_drag_type = None
+            self.active_vertex = None
+            self.active_curve_edge = None
+            self.map_widget.fading_possible = True
+            return "break"
+        return self.map_widget.mouse_release(event)
 
     def _begin_vertex_drag(self, vertex_index, _event=None):
         self.active_vertex = vertex_index
@@ -470,7 +504,7 @@ class MapEditor:
         if not self.editing_vertices or self.selected_index is None:
             return
         try:
-            lon, lat = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
             geom = self.gdf.loc[self.selected_index, self.geometry_name]
             coords = list(geom.exterior.coords)[:-1]
             coords[vertex_index] = (float(lon), float(lat))
@@ -649,7 +683,9 @@ class MapEditor:
                         geometry=self.geometry_name,
                         crs="EPSG:4326",
                     )
-                    self._add_polygon(polygon, self.gdf.index[-1])
+                    self._redraw_features()
+                    self.select_feature(self.gdf.index[-1])
+                    self.mode_var.set("NEW POLYGON ADDED  |  Polygon remains visible on the map")
                 dialog.destroy()
                 self.status_var.set(
                     f"Polygon {'updated' if editing_existing else 'added'}. Layer contains {len(self.gdf):,} features. Save to a new GeoJSON file."
