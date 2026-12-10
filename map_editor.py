@@ -406,7 +406,7 @@ class MapEditor:
 
     def delete_selected(self):
         if self.selected_index is None or self.selected_index not in self.gdf.index:
-            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            self._showinfo("Select a polygon", "Click a polygon on the map first.")
             return
         self._push_undo("delete polygon")
         self.gdf = self.gdf.drop(index=self.selected_index).reset_index(drop=True)
@@ -417,13 +417,13 @@ class MapEditor:
 
     def edit_selected_attributes(self):
         if self.selected_index is None or self.selected_index not in self.gdf.index:
-            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            self._showinfo("Select a polygon", "Click a polygon on the map first.")
             return
         self.open_attribute_form(self.gdf.loc[self.selected_index, self.geometry_name], self.selected_index)
 
     def toggle_vertex_edit(self):
         if self.selected_index is None or self.selected_index not in self.gdf.index:
-            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            self._showinfo("Select a polygon", "Click a polygon on the map first.")
             return
         self.editing_vertices = not self.editing_vertices
         self.editing_curves = False
@@ -443,7 +443,7 @@ class MapEditor:
             self.deselect_feature()
             return
         if self.selected_index is None or self.selected_index not in self.gdf.index:
-            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            self._showinfo("Select a polygon", "Click a polygon on the map first.")
             return
         self.editing_curves = not self.editing_curves
         self._clear_curve_markers()
@@ -781,7 +781,7 @@ class MapEditor:
             self.deselect_feature()
             return
         if self.selected_index is None:
-            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            self._showinfo("Select a polygon", "Click a polygon on the map first.")
             return
         self.cancel_action(keep_selection=True)
         self._set_action("move")
@@ -793,11 +793,11 @@ class MapEditor:
             self.deselect_feature()
             return
         if self.selected_index is None:
-            messagebox.showinfo("Select a polygon", "Select a polygon first.")
+            self._showinfo("Select a polygon", "Select a polygon first.")
             return
         geom = self.gdf.loc[self.selected_index, self.geometry_name]
         if geom is None or geom.geom_type != "Polygon":
-            messagebox.showinfo("Select a polygon", "Add point is available for Polygon and MultiPolygon features.")
+            self._showinfo("Select a polygon", "Add point is available for Polygon and MultiPolygon features.")
             return
         self.cancel_action(keep_selection=True)
         self._set_action("add_vertex")
@@ -918,11 +918,11 @@ class MapEditor:
             self.status_var.set("Choose Draw polygon before adding points.")
             return
         if len(self.draw_points) < 3:
-            messagebox.showwarning("Not enough points", "A polygon needs at least three points.")
+            self._showwarning("Not enough points", "A polygon needs at least three points.")
             return
         polygon = Polygon([(lon, lat) for lat, lon in self.draw_points])
         if not polygon.is_valid:
-            messagebox.showwarning(
+            self._showwarning(
                 "Polygon needs checking",
                 "The boundary crosses over itself or is otherwise invalid. Undo a point or cancel and draw it again.",
             )
@@ -1024,7 +1024,7 @@ class MapEditor:
                     f"Polygon {'updated' if editing_existing else 'added'}. Layer contains {len(self.gdf):,} features. Save to a new GeoJSON file."
                 )
             except Exception as exc:
-                messagebox.showerror("Could not add polygon", f"Please check the values you entered.\n\n{exc}", parent=dialog)
+                self._showerror("Could not add polygon", f"Please check the values you entered.\n\n{exc}", parent=dialog)
 
         buttons = ttk.Frame(dialog, padding=12)
         buttons.pack(fill="x")
@@ -1052,14 +1052,14 @@ class MapEditor:
                 return
             name = name.strip()
             if not name or name == self.geometry_name or name in self.gdf.columns:
-                messagebox.showwarning("Field not added", "Enter a new, unique field name.", parent=dialog)
+                self._showwarning("Field not added", "Enter a new, unique field name.", parent=dialog)
                 return
             self._push_undo("add attribute field")
             self.gdf[name] = None
         else:
             removable = [str(c) for c in self.gdf.columns if c not in {self.geometry_name, "Location Code"}]
             if not removable:
-                messagebox.showinfo("No removable fields", "Location Code is permanent.", parent=dialog)
+                self._showinfo("No removable fields", "Location Code is permanent.", parent=dialog)
                 return
             name = simpledialog.askstring("Remove attribute field",
                 "Type the exact field name to remove:\n" + ", ".join(removable), parent=dialog)
@@ -1197,10 +1197,10 @@ class MapEditor:
         try:
             self.gdf.to_file(path, driver="GeoJSON", index=False)
             self.status_var.set(f"Saved {len(self.gdf):,} features to {path}")
-            messagebox.showinfo(
+            self._showinfo(
                 "Updated GeoJSON saved",
                 f"Your updated layer has been saved to:\n{path}\n\nFeatures: {len(self.gdf):,}\nCoordinate system: WGS84 (EPSG:4326).\n\nYour original file has not been changed.",
                 parent=self.window,
             )
         except Exception as exc:
-            messagebox.showerror("Could not save GeoJSON", str(exc), parent=self.window)
+            self._showerror("Could not save GeoJSON", str(exc), parent=self.window)
