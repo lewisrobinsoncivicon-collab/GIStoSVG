@@ -257,10 +257,7 @@ class GIS2SVG:
         return ""
 
     def open_map_editor(self):
-        """Open the interactive map editor for the currently loaded layer."""
-        if self.gdf is None:
-            messagebox.showwarning("No data", "Choose a GIS file and load a layer first.")
-            return
+        """Open the map editor with the loaded layer or an empty editable layer."""
         MapEditor(self.root, self.gdf, self.source, self.output_base_path())
 
     def export_geojson(self):
