@@ -6,6 +6,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import geopandas as gpd
+import pandas as pd
 
 from map_editor import MapEditor
 
