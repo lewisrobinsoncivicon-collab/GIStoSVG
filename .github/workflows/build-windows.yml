@@ -1,4 +1,4 @@
-name: Build Windows GIS to SVG EXE
+name: Build Windows GIS and SVG Tool EXE
 
 on:
   workflow_dispatch:
@@ -37,7 +37,7 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed `
-            --name GIS_to_SVG_Converter `
+            --name GIS_and_SVG_Tool `
             --add-data "assets;assets" `
             --collect-all geopandas `
             --collect-all pyogrio `
@@ -53,7 +53,7 @@ jobs:
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: GIS_to_SVG_Converter-Windows-x64
-          path: dist/GIS_to_SVG_Converter.exe
+          name: GIS_and_SVG_Tool-Windows-x64
+          path: dist/GIS_and_SVG_Tool.exe
           if-no-files-found: error
           retention-days: 30
