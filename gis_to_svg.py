@@ -6,6 +6,8 @@ from tkinter import filedialog, messagebox, ttk
 
 import geopandas as gpd
 
+from map_editor import MapEditor
+
 # Used only when a File Geodatabase layer has no CRS metadata. This assigns
 # the CRS without changing/reprojecting any coordinate values.
 AIRPORTGRID2007_WKT = '''PROJCRS["AirportGrid2007",
@@ -78,6 +80,7 @@ class GIS2SVG:
         bottom.pack(fill="x", pady=(14, 4))
         ttk.Button(bottom, text="Convert to SVG", command=self.convert).pack(side="left")
         ttk.Button(bottom, text="Export GeoJSON", command=self.export_geojson).pack(side="left", padx=(8, 0))
+        ttk.Button(bottom, text="Open Map Editor", command=self.open_map_editor).pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bottom, text="Ready", foreground="#555")
         self.status.pack(side="left", padx=12)
         ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. For a .gdb layer with no CRS, AirportGrid2007 is assigned automatically (coordinates are not reprojected). GeoJSON CRS information is preserved.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
@@ -226,6 +229,13 @@ class GIS2SVG:
         if hasattr(geom, "geoms"):
             return "".join(self.geometry_markup(part, tx, ty) for part in geom.geoms)
         return ""
+
+    def open_map_editor(self):
+        """Open the interactive map editor for the currently loaded layer."""
+        if self.gdf is None:
+            messagebox.showwarning("No data", "Choose a GIS file and load a layer first.")
+            return
+        MapEditor(self.root, self.gdf, self.source, self.output_base_path())
 
     def export_geojson(self):
         """Export the currently selected layer as a GeoJSON/JSON file."""
