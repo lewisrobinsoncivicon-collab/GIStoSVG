@@ -164,18 +164,14 @@ class MapEditor:
         style = ttk.Style(self.window)
         style.configure("Toolbar.TLabel", background="#f3f6f7", foreground="#536975",
                         font=("Segoe UI", 8, "bold"))
-        style.configure("Toolbar.TButton", padding=(10, 6), background="#ffffff",
-                        foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9, "bold"))
-        style.map("Toolbar.TButton", background=[("active", "#e5f3f2"), ("pressed", "#d2e9e7")])
-        style.configure("Tool.TButton", padding=(9, 6), background="#ffffff",
-                        foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
-        style.map("Tool.TButton", background=[("active", "#e5f3f2")])
-        style.configure("ToolActive.TButton", padding=(9, 6), background="#008f89",
-                        foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.configure("Toolbar.TButton", padding=(10, 6), background="#ffffff", foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
+        style.map("Toolbar.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
+        style.configure("Tool.TButton", padding=(10, 6), background="#ffffff", foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
+        style.map("Tool.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
+        style.configure("ToolActive.TButton", padding=(10, 6), background="#008f89", foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
         style.map("ToolActive.TButton", background=[("active", "#00716d")])
-        style.configure("Accent.TButton", padding=(11, 6), background="#008f89",
-                        foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
-        style.map("Accent.TButton", background=[("active", "#00716d")])
+        style.configure("Accent.TButton", padding=(10, 6), background="#ffffff", foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
+        style.map("Accent.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
         self.window.lift()
         self.window.focus_force()
         self.window.minsize(800, 560)
@@ -207,17 +203,17 @@ class MapEditor:
         self.vertex_handles = []
         self.editing_vertices = False
         self.curve_markers = []
+        self.curve_handles = []
         self.curve_base_coords = []
+        self.active_curve_part = None
         self.editing_curves = False
 
         brand = tk.Frame(self.window, bg="#ffffff", padx=18, pady=10,
                          highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x")
         self._load_brand_logo(brand, height=42)
-        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#ffffff", fg="#008b87",
-                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=18)
-        tk.Label(brand, text="PROFESSIONAL GIS WORKSPACE", bg="#ffffff", fg="#526773",
-                 font=("Segoe UI", 9, "bold")).pack(side="right")
+        tk.Label(brand, text="GIS and SVG Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=18)
+        self._load_civicon_app_icon(brand)
 
         toolbar = ttk.Frame(self.window, padding=(10, 9, 10, 5))
         toolbar.pack(fill="x")
@@ -230,22 +226,22 @@ class MapEditor:
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
         self.action_buttons = {}
         self._add_action_button(toolbar, "draw", "Draw polygon", self.start_drawing)
-        ttk.Button(toolbar, text="Finish", command=self.finish_drawing).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Undo", command=self.undo).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Cancel", command=self.cancel_action).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Finish", command=self.finish_drawing, style="Tool.TButton").pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Undo", command=self.undo, style="Tool.TButton").pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Cancel", command=self.cancel_action, style="Tool.TButton").pack(side="left", padx=3)
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
         self._add_action_button(toolbar, "vertices", "Edit points", self.toggle_vertex_edit)
         self._add_action_button(toolbar, "move", "Move polygon", self.start_move_polygon)
         self._add_action_button(toolbar, "add_vertex", "Add point", self.start_add_vertex)
         self._add_action_button(toolbar, "curve", "Curve edge", self.toggle_curve_edit)
-        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes, style="Tool.TButton").pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected, style="Tool.TButton").pack(side="left", padx=3)
         filebar = ttk.Frame(self.window, padding=(8, 0, 8, 5))
         filebar.pack(fill="x")
         ttk.Label(filebar, text="FILE").pack(side="left", padx=(0, 8))
         ttk.Button(filebar, text="Import SVG…", command=self.import_svg, style="Toolbar.TButton").pack(side="left", padx=3)
         ttk.Button(filebar, text="Save GeoJSON…", command=self.save_geojson, style="Toolbar.TButton").pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save SVG…", command=self.save_svg, style="Accent.TButton").pack(side="left", padx=3)
+        ttk.Button(filebar, text="Save SVG…", command=self.save_svg, style="Toolbar.TButton").pack(side="left", padx=3)
         ttk.Button(filebar, text="Save File Geodatabase…", command=self.save_gdb, style="Toolbar.TButton").pack(side="left", padx=3)
         self.include_background_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(filebar, text="Include current map background in SVG",
@@ -312,18 +308,30 @@ class MapEditor:
         kwargs.setdefault("parent", getattr(self, "window", None))
         return messagebox.showerror(*args, **kwargs)
 
+    def _logo_source(self):
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        return Image.open(base / "assets" / "CiviconLogoTransparent.png").convert("RGBA")
+
     def _load_brand_logo(self, parent, height=42):
         try:
-            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-            logo_path = base / "assets" / "CiviconLogoTransparent.png"
-            image = Image.open(logo_path).convert("RGBA")
+            image = self._logo_source()
             width = max(1, int(image.width * height / image.height))
             image = image.resize((width, height), Image.Resampling.LANCZOS)
             self.brand_logo = ImageTk.PhotoImage(image)
             tk.Label(parent, image=self.brand_logo, bg="#ffffff", bd=0).pack(side="left")
         except Exception:
-            tk.Label(parent, text="CIVICON", bg="#ffffff", fg="#102b3a",
-                     font=("Segoe UI", 19, "bold")).pack(side="left")
+            tk.Label(parent, text="CIVICON", bg="#ffffff", fg="#102b3a", font=("Segoe UI", 19, "bold")).pack(side="left")
+
+    def _load_civicon_app_icon(self, parent):
+        try:
+            source = self._logo_source()
+            side = min(source.height, source.width)
+            mark = source.crop((0, 0, side, side)).resize((40, 40), Image.Resampling.LANCZOS)
+            self.app_icon = ImageTk.PhotoImage(mark)
+            tk.Label(parent, image=self.app_icon, bg="#ffffff", bd=0).pack(side="right")
+            self.window.iconphoto(True, self.app_icon)
+        except Exception:
+            pass
 
     def set_basemap(self, name):
         tile_url, attribution, max_zoom = self.BASEMAPS[name]
@@ -521,52 +529,64 @@ class MapEditor:
 
     def _show_curve_handles(self):
         geom = self.gdf.loc[self.selected_index, self.geometry_name]
-        if geom is None or geom.geom_type != "Polygon":
-            self.status_var.set("Curve editing currently supports single Polygon features.")
+        if geom is None or geom.geom_type not in ("Polygon", "MultiPolygon"):
+            self.status_var.set("Curve editing is available for Polygon and MultiPolygon features.")
             return
-        coords = list(geom.exterior.coords)[:-1]
-        self.curve_base_coords = list(coords)
-        for i, start in enumerate(coords):
-            end = coords[(i + 1) % len(coords)]
-            marker = self.map_widget.set_marker(
-                (start[1] + end[1]) / 2, (start[0] + end[0]) / 2,
-                marker_color_circle="#8b5cf6", marker_color_outside="#ffffff",
-            )
-            self.curve_markers.append(marker)
-            self._register_handle_items(marker, "curve", i)
+        parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+        self.curve_handles = []
+        for part_index, part in enumerate(parts):
+            coords = list(part.exterior.coords)[:-1]
+            for edge_index, start in enumerate(coords):
+                end = coords[(edge_index + 1) % len(coords)]
+                marker = self.map_widget.set_marker((start[1] + end[1]) / 2, (start[0] + end[0]) / 2,
+                    marker_color_circle="#8b5cf6", marker_color_outside="#ffffff")
+                handle_index = len(self.curve_markers)
+                self.curve_markers.append(marker)
+                self.curve_handles.append((part_index, edge_index))
+                self._register_handle_items(marker, "curve", handle_index)
 
-    def _begin_curve_drag(self, edge_index, _event=None):
+    def _begin_curve_drag(self, handle_index, _event=None):
+        geom = self.gdf.loc[self.selected_index, self.geometry_name]
+        parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+        part_index, _edge_index = self.curve_handles[handle_index]
+        self.curve_base_coords = list(parts[part_index].exterior.coords)[:-1]
         self._push_undo("reshape polygon edge")
         self.mode_var.set("RESHAPING EDGE  |  Drag the purple handle; release to finish")
         return "break"
 
-    def _drag_curve_handle(self, edge_index, event):
+    def _drag_curve_handle(self, handle_index, event):
         if not self.editing_curves or self.selected_index is None:
-            return
+            return "break"
         try:
             control_lat, control_lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            part_index, edge_index = self.curve_handles[handle_index]
             coords = list(self.curve_base_coords)
             start, end = coords[edge_index], coords[(edge_index + 1) % len(coords)]
-            curve = []
+            curve_points = []
             for step in range(13):
                 t = step / 12
                 u = 1 - t
-                curve.append((u*u*start[0] + 2*u*t*control_lon + t*t*end[0],
-                              u*u*start[1] + 2*u*t*control_lat + t*t*end[1]))
-            updated_coords = coords[:edge_index] + curve + coords[edge_index + 2:]
+                curve_points.append((u*u*start[0] + 2*u*t*control_lon + t*t*end[0],
+                                     u*u*start[1] + 2*u*t*control_lat + t*t*end[1]))
+            updated_coords = coords[:edge_index] + curve_points + coords[edge_index + 2:]
             if edge_index == len(coords) - 1:
-                updated_coords = coords[:-1] + curve
-            updated = Polygon(updated_coords)
-            if updated.is_valid:
+                updated_coords = coords[:-1] + curve_points
+            updated_part = Polygon(updated_coords)
+            if updated_part.is_valid:
+                geom = self.gdf.loc[self.selected_index, self.geometry_name]
+                parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+                parts[part_index] = updated_part
+                updated = MultiPolygon(parts) if geom.geom_type == "MultiPolygon" else updated_part
                 self.gdf.at[self.selected_index, self.geometry_name] = updated
                 for shape in self.feature_polygons:
                     if getattr(shape, "feature_index", None) == self.selected_index:
-                        shape.position_list = [(lat, lon) for lon, lat in updated.exterior.coords]
+                        part = parts[getattr(shape, "part_index", 0)]
+                        shape.position_list = [(lat, lon) for lon, lat in part.exterior.coords]
                         shape.draw()
-                marker = self.curve_markers[edge_index]
+                marker = self.curve_markers[handle_index]
                 self._unregister_handle_items(marker)
                 marker.set_position(float(control_lat), float(control_lon))
-                self._register_handle_items(marker, "curve", edge_index)
+                self._register_handle_items(marker, "curve", handle_index)
                 self.status_var.set("Curved boundary updated. Save to keep the change.")
             return "break"
         except Exception:
@@ -574,12 +594,9 @@ class MapEditor:
 
     def _finish_curve_drag(self, _event=None):
         if self.selected_index is not None and self.selected_index in self.gdf.index:
-            geom = self.gdf.loc[self.selected_index, self.geometry_name]
-            if geom is not None and geom.geom_type == "Polygon":
-                self.curve_base_coords = list(geom.exterior.coords)[:-1]
-                self._clear_curve_markers()
-                if self.editing_curves:
-                    self._show_curve_handles()
+            self._clear_curve_markers()
+            if self.editing_curves:
+                self._show_curve_handles()
         return "break"
 
     def _clear_vertex_markers(self):
@@ -624,22 +641,6 @@ class MapEditor:
         return None
 
     def _canvas_button_press(self, event):
-        # Edit tools own the complete press/drag/release gesture. Do not let the
-        # map widget initialise a pan while one of these tools is active.
-        if self.action_mode == "move" and self.selected_index is not None:
-            try:
-                lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
-                geom = self.gdf.loc[self.selected_index, self.geometry_name]
-                if geom is not None and geom.buffer(0.000002).covers(Point(float(lon), float(lat))):
-                    self._begin_polygon_move(event)
-                    return "break"
-            except Exception as exc:
-                self.status_var.set(f"Move tool could not read this map position: {exc}")
-            self.status_var.set("Click directly inside the selected polygon, then drag. Map panning is disabled in Move mode.")
-            return "break"
-        if self.action_mode == "add_vertex" and self.selected_index is not None:
-            self.map_widget.fading_possible = False
-            return "break"
         handle = self._find_handle_at(event.x, event.y)
         if handle is not None:
             self.active_drag_type, index = handle
@@ -651,23 +652,36 @@ class MapEditor:
                 self.active_curve_edge = index
                 self._begin_curve_drag(index, event)
             return "break"
-
-        # Select polygons from their GIS geometry instead of TkinterMapView's
-        # per-canvas-item click callbacks. Those callbacks can cancel edit mode
-        # before a drag begins, which was the source of the pan-vs-move conflict.
         try:
             lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
             clicked_point = Point(float(lon), float(lat))
+            hit_index = None
             for feature_index, geom in self.gdf.geometry.items():
-                if geom is not None and not geom.is_empty and geom.geom_type in ("Polygon", "MultiPolygon"):
-                    if geom.covers(clicked_point):
-                        self.select_feature(feature_index)
-                        self._editor_click_claimed = True
-                        return "break"
-            if self.selected_index is not None:
-                self.deselect_feature()
+                if geom is not None and not geom.is_empty and geom.geom_type in ("Polygon", "MultiPolygon") and geom.covers(clicked_point):
+                    hit_index = feature_index
+                    break
+            if hit_index is None:
+                if self.selected_index is not None or self.action_mode is not None or self.drawing:
+                    self.deselect_feature()
+                    self.cancel_action()
+                return self.map_widget.mouse_click(event)
+            if self.action_mode == "move" and hit_index == self.selected_index:
+                self._begin_polygon_move(event)
+                return "break"
+            if self.action_mode == "add_vertex" and hit_index == self.selected_index:
+                self.map_widget.fading_possible = False
+                return "break"
+            if hit_index != self.selected_index:
+                self.select_feature(hit_index)
+                self._editor_click_claimed = True
+                return "break"
+            if self.action_mode == "move":
+                self._begin_polygon_move(event)
+                return "break"
         except Exception:
-            pass
+            if self.selected_index is not None and self.action_mode == "move":
+                self.deselect_feature()
+                self.cancel_action()
         return self.map_widget.mouse_click(event)
 
     def _canvas_mouse_move(self, event):
@@ -831,6 +845,11 @@ class MapEditor:
         self.selected_index = None
         self.editing_vertices = False
         self.editing_curves = False
+        self._move_start = None
+        self._move_original = None
+        self.active_drag_type = None
+        self.active_vertex = None
+        self.active_curve_edge = None
         self._clear_vertex_markers()
         self._clear_curve_markers()
         self._set_action(None)
