@@ -13,7 +13,8 @@ from tkinter import filedialog, messagebox, ttk
 import geopandas as gpd
 import pandas as pd
 import requests
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import nearest_points, translate
 from tkintermapview import TkinterMapView
 
 
@@ -112,24 +113,31 @@ class MapEditor:
     AERIAL_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 
     def __init__(self, parent, source_gdf, source_path=None, output_base=""):
-        if source_gdf is None or source_gdf.empty:
-            messagebox.showwarning("No data", "Load a GIS layer before opening the Map Editor.")
-            return
-        if source_gdf.crs is None:
-            messagebox.showerror(
-                "Missing coordinate system",
-                "The selected layer has no coordinate system. The map editor needs a known CRS to place it accurately.",
-            )
-            return
-
         self.source_path = source_path
         self.output_base = output_base
-        self.geometry_name = source_gdf.geometry.name
+        self.geometry_name = source_gdf.geometry.name if source_gdf is not None and hasattr(source_gdf, "geometry") else "geometry"
         try:
-            self.gdf = source_gdf.to_crs("EPSG:4326").copy()
+            if source_gdf is None:
+                self.gdf = gpd.GeoDataFrame(
+                    {"Location Code": pd.Series(dtype="object")},
+                    geometry=gpd.GeoSeries([], crs="EPSG:4326"),
+                    crs="EPSG:4326",
+                )
+            elif source_gdf.crs is None:
+                messagebox.showerror("Missing coordinate system", "This layer has no coordinate system. Assign its correct CRS before editing.")
+                return
+            else:
+                self.gdf = source_gdf.to_crs("EPSG:4326").copy()
+            if "Location Code" not in self.gdf.columns:
+                self.gdf["Location Code"] = None
         except Exception as exc:
             messagebox.showerror("Could not prepare map", str(exc))
             return
+        self.undo_stack = []
+        self.action_mode = None
+        self._move_start = None
+        self._move_original = None
+        self._vertex_preview = None
 
         self.window = tk.Toplevel(parent)
         self.window.title("GIS Map Editor")
@@ -169,15 +177,18 @@ class MapEditor:
         ttk.Button(toolbar, text="Road map", command=self.show_roads).pack(side="left")
         ttk.Button(toolbar, text="Aerial", command=self.show_aerial).pack(side="left", padx=(5, 12))
         ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
-        ttk.Button(toolbar, text="Draw polygon", command=self.start_drawing).pack(side="left")
-        ttk.Button(toolbar, text="Finish polygon", command=self.finish_drawing).pack(side="left", padx=5)
-        ttk.Button(toolbar, text="Undo point", command=self.undo_point).pack(side="left")
-        ttk.Button(toolbar, text="Cancel", command=self.cancel_drawing).pack(side="left", padx=5)
-        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=6)
-        ttk.Button(toolbar, text="Edit points", command=self.toggle_vertex_edit).pack(side="left")
-        ttk.Button(toolbar, text="Curve edge", command=self.toggle_curve_edit).pack(side="left", padx=4)
-        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left")
-        ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left")
+        self.action_buttons = {}
+        self._add_action_button(toolbar, "draw", "Draw polygon", self.start_drawing)
+        ttk.Button(toolbar, text="Finish", command=self.finish_drawing).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Undo", command=self.undo).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Cancel", command=self.cancel_action).pack(side="left", padx=3)
+        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
+        self._add_action_button(toolbar, "vertices", "Edit points", self.toggle_vertex_edit)
+        self._add_action_button(toolbar, "move", "Move polygon", self.start_move_polygon)
+        self._add_action_button(toolbar, "add_vertex", "Add point", self.start_add_vertex)
+        ttk.Button(toolbar, text="Curve edge", command=self.toggle_curve_edit).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=3)
+        ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left", padx=3)
         ttk.Button(toolbar, text="Save updated GeoJSON…", command=self.save_geojson).pack(side="right")
 
         self.mode_var = tk.StringVar(value="READY  |  Select a polygon or choose a tool")
@@ -212,9 +223,13 @@ class MapEditor:
         self.active_drag_type = None
         self.active_vertex = None
         self.active_curve_edge = None
-        self.map_widget.canvas.bind("<Button-1>", self._canvas_button_press)
-        self.map_widget.canvas.bind("<B1-Motion>", self._canvas_mouse_move)
-        self.map_widget.canvas.bind("<ButtonRelease-1>", self._canvas_button_release)
+        self._editor_bindtag = f"GIStoSVGEditor{id(self)}"
+        canvas = self.map_widget.canvas
+        canvas.bindtags((self._editor_bindtag, *canvas.bindtags()))
+        canvas.bind_class(self._editor_bindtag, "<Button-1>", self._canvas_button_press)
+        canvas.bind_class(self._editor_bindtag, "<B1-Motion>", self._canvas_mouse_move)
+        canvas.bind_class(self._editor_bindtag, "<ButtonRelease-1>", self._canvas_button_release)
+        canvas.bind_class(self._editor_bindtag, "<Motion>", self._canvas_hover)
 
         self.attribution = ttk.Label(self.window, text="© OpenStreetMap contributors", anchor="e")
         self.attribution.place(relx=1.0, rely=1.0, anchor="se", x=-18, y=-15)
@@ -236,8 +251,40 @@ class MapEditor:
         self.mode_var.set("READY  |  Select a polygon or choose a tool")
         self.status_var.set("Aerial imagery selected. Imagery availability and detail vary by location.")
 
+    def _add_action_button(self, toolbar, key, label, command):
+        button = tk.Button(toolbar, text=label, command=command, relief="raised",
+                           bg="#f0f0f0", padx=7, pady=3, font=("Segoe UI", 9))
+        button.pack(side="left", padx=2)
+        self.action_buttons[key] = button
+
+    def _set_action(self, mode):
+        self.action_mode = mode
+        for key, button in self.action_buttons.items():
+            active = key == mode
+            button.configure(bg="#009e99" if active else "#f0f0f0",
+                             fg="white" if active else "black",
+                             relief="sunken" if active else "raised")
+
+    def _push_undo(self, label):
+        self.undo_stack.append((label, self.gdf.copy(deep=True)))
+        if len(self.undo_stack) > 100:
+            self.undo_stack.pop(0)
+
+    def undo(self):
+        if not self.undo_stack:
+            self.status_var.set("There is nothing to undo yet.")
+            return
+        label, previous = self.undo_stack.pop()
+        self.gdf = previous
+        self.selected_index = None
+        self.cancel_action()
+        self._redraw_features()
+        self.status_var.set(f"Undid: {label}.")
+
     def zoom_to_data(self):
         try:
+            if self.gdf.empty:
+                raise ValueError("No features")
             minx, miny, maxx, maxy = self.gdf.total_bounds
             if minx == maxx and miny == maxy:
                 self.map_widget.set_position(float(miny), float(minx))
@@ -245,8 +292,8 @@ class MapEditor:
             else:
                 self.map_widget.fit_bounding_box((float(maxy), float(minx)), (float(miny), float(maxx)))
         except Exception:
-            self.map_widget.set_position(51.5, -0.1)
-            self.map_widget.set_zoom(6)
+            self.map_widget.set_position(51.4700, -0.4543)
+            self.map_widget.set_zoom(13)
 
     def _add_polygon(self, geom, feature_index=None):
         coords = [(float(y), float(x)) for x, y in geom.exterior.coords]
@@ -275,6 +322,7 @@ class MapEditor:
     def select_feature(self, feature_index):
         if feature_index is None or feature_index not in self.gdf.index:
             return
+        self.cancel_action(keep_selection=True)
         self.selected_index = feature_index
         for shape in self.feature_polygons:
             selected = getattr(shape, "feature_index", None) == feature_index
@@ -313,8 +361,7 @@ class MapEditor:
         if self.selected_index is None or self.selected_index not in self.gdf.index:
             messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
             return
-        if not messagebox.askyesno("Delete polygon", "Delete this feature from the working copy?"):
-            return
+        self._push_undo("delete polygon")
         self.gdf = self.gdf.drop(index=self.selected_index).reset_index(drop=True)
         self.selected_index = None
         self._redraw_features()
@@ -333,6 +380,7 @@ class MapEditor:
             return
         self.editing_vertices = not self.editing_vertices
         self.editing_curves = False
+        self._set_action("vertices" if self.editing_vertices else None)
         self._clear_vertex_markers()
         self._clear_curve_markers()
         if self.editing_vertices:
@@ -473,8 +521,15 @@ class MapEditor:
 
     def _canvas_button_press(self, event):
         handle = self._find_handle_at(event.x, event.y)
+        if handle is None and self.action_mode == "move" and self.selected_index is not None:
+            for shape in self.feature_polygons:
+                if getattr(shape, "feature_index", None) == self.selected_index:
+                    item = getattr(shape, "canvas_polygon", None)
+                    if item and item in self.map_widget.canvas.find_overlapping(event.x, event.y, event.x, event.y):
+                        self._begin_polygon_move(event)
+                        return "break"
         if handle is None:
-            return self.map_widget.mouse_click(event)
+            return None
         self.active_drag_type, index = handle
         self.map_widget.fading_possible = False
         if self.active_drag_type == "vertex":
@@ -492,7 +547,12 @@ class MapEditor:
         if self.active_drag_type == "curve" and self.active_curve_edge is not None:
             self._drag_curve_handle(self.active_curve_edge, event)
             return "break"
-        return self.map_widget.mouse_move(event)
+        if self._move_start is not None:
+            self._drag_polygon(event)
+            return "break"
+        if self.action_mode == "add_vertex":
+            self._update_vertex_preview(event)
+        return None
 
     def _canvas_button_release(self, event):
         if self.active_drag_type is not None:
@@ -505,9 +565,38 @@ class MapEditor:
             self.active_curve_edge = None
             self.map_widget.fading_possible = True
             return "break"
-        return self.map_widget.mouse_release(event)
+        if self._move_start is not None:
+            self._move_start = None
+            self._move_original = None
+            self.status_var.set("Polygon repositioned. Save to keep the change.")
+            return "break"
+        return None
+
+    def _canvas_hover(self, event):
+        if self.action_mode == "add_vertex":
+            self._update_vertex_preview(event)
+        return None
+
+    def _begin_polygon_move(self, event):
+        self._push_undo("move polygon")
+        self._move_start = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+        self._move_original = self.gdf.loc[self.selected_index, self.geometry_name]
+        self.mode_var.set("MOVE POLYGON  |  Drag to reposition without changing its shape")
+
+    def _drag_polygon(self, event):
+        if self._move_start is None or self._move_original is None:
+            return
+        lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+        start_lat, start_lon = self._move_start
+        moved = translate(self._move_original, xoff=lon-start_lon, yoff=lat-start_lat)
+        self.gdf.at[self.selected_index, self.geometry_name] = moved
+        for shape in self.feature_polygons:
+            if getattr(shape, "feature_index", None) == self.selected_index:
+                shape.position_list = [(y, x) for x, y in moved.exterior.coords]
+                shape.draw()
 
     def _begin_vertex_drag(self, vertex_index, _event=None):
+        self._push_undo("move polygon vertex")
         self.active_vertex = vertex_index
         self.mode_var.set("MOVING POINT  |  Drag the yellow handle; release to finish")
         return "break"
@@ -567,14 +656,100 @@ class MapEditor:
                 for part in geom.geoms:
                     self.feature_markers.append(self.map_widget.set_marker(float(part.y), float(part.x)))
 
+    def deselect_feature(self):
+        self.selected_index = None
+        self.editing_vertices = False
+        self.editing_curves = False
+        self._clear_vertex_markers()
+        self._clear_curve_markers()
+        self._set_action(None)
+        for shape in self.feature_polygons:
+            shape.outline_color, shape.fill_color, shape.border_width = "#315b78", "#b9dff5", 2
+            shape.draw()
+            if getattr(shape, "canvas_polygon", None):
+                self.map_widget.canvas.itemconfigure(shape.canvas_polygon, fill="#b9dff5", outline="#315b78", width=2, stipple="gray25")
+        self.mode_var.set("READY  |  Select a polygon or choose a tool")
+        self.status_var.set("Selection cleared.")
+
+    def cancel_action(self, keep_selection=False):
+        self.cancel_drawing()
+        self.editing_vertices = False
+        self.editing_curves = False
+        self._clear_vertex_markers()
+        self._clear_curve_markers()
+        self._set_action(None)
+        if not keep_selection:
+            self.mode_var.set("READY  |  Select a polygon or choose a tool")
+
+    def start_move_polygon(self):
+        if self.selected_index is None:
+            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            return
+        self.cancel_action(keep_selection=True)
+        self._set_action("move")
+        self.mode_var.set("MOVE POLYGON  |  Drag inside the selected polygon")
+        self.status_var.set("Drag inside the selected polygon to move it without changing its shape.")
+
+    def start_add_vertex(self):
+        if self.selected_index is None:
+            messagebox.showinfo("Select a polygon", "Select a polygon first.")
+            return
+        geom = self.gdf.loc[self.selected_index, self.geometry_name]
+        if geom is None or geom.geom_type != "Polygon":
+            messagebox.showinfo("Select a polygon", "Add point currently supports single Polygon features.")
+            return
+        self.cancel_action(keep_selection=True)
+        self._set_action("add_vertex")
+        self._vertex_preview = self.map_widget.set_marker(geom.centroid.y, geom.centroid.x,
+            marker_color_circle="#ff8c00", marker_color_outside="#ffffff")
+        self.mode_var.set("ADD POINT  |  Hover over the boundary and click to insert a point")
+        self.status_var.set("The orange preview snaps to the nearest position on the boundary.")
+
+    def _update_vertex_preview(self, event):
+        if self.action_mode != "add_vertex" or self.selected_index is None or self._vertex_preview is None:
+            return
+        try:
+            lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            geom = self.gdf.loc[self.selected_index, self.geometry_name]
+            nearest = nearest_points(geom.exterior, Point(lon, lat))[0]
+            self._vertex_preview.set_position(float(nearest.y), float(nearest.x))
+        except Exception:
+            pass
+
+    def _insert_vertex_at(self, lat, lon):
+        geom = self.gdf.loc[self.selected_index, self.geometry_name]
+        point = nearest_points(geom.exterior, Point(lon, lat))[0]
+        coords = list(geom.exterior.coords)[:-1]
+        best_i, best_d = 0, float("inf")
+        for i in range(len(coords)):
+            d = LineString([coords[i], coords[(i + 1) % len(coords)]]).distance(point)
+            if d < best_d:
+                best_i, best_d = i, d
+        coords.insert(best_i + 1, (point.x, point.y))
+        updated = Polygon(coords)
+        if not updated.is_valid:
+            self.status_var.set("That point would make the polygon invalid; try another position.")
+            return
+        self._push_undo("add polygon vertex")
+        self.gdf.at[self.selected_index, self.geometry_name] = updated
+        self._redraw_features()
+        self.select_feature(self.selected_index)
+        self.status_var.set("Boundary point added. Save to keep the change.")
+
     def start_drawing(self):
         self.cancel_drawing()
         self.drawing = True
+        self._set_action("draw")
         self.mode_var.set("DRAWING  |  Click boundary points; click the first point again to close")
         self.status_var.set("Click around the boundary. The first point is marked; click it again to finish.")
 
     def map_clicked(self, coordinates):
+        if self.action_mode == "add_vertex" and self.selected_index is not None:
+            self._insert_vertex_at(float(coordinates[0]), float(coordinates[1]))
+            return
         if not self.drawing:
+            if self.selected_index is not None:
+                self.deselect_feature()
             return
         lat, lon = float(coordinates[0]), float(coordinates[1])
         if len(self.draw_points) >= 3:
@@ -617,6 +792,8 @@ class MapEditor:
         for marker in self.preview_markers:
             marker.delete()
         self.preview_markers = []
+        if self.action_mode == "draw":
+            self._set_action(None)
 
     def finish_drawing(self):
         if not self.drawing:
@@ -633,6 +810,10 @@ class MapEditor:
             )
             return
         self.cancel_drawing()
+        self._pending_polygon = self.map_widget.set_polygon(
+            [(lat, lon) for lon, lat in polygon.exterior.coords],
+            fill_color="#b9dff5", outline_color="#e34a33", border_width=3,
+        )
         self.mode_var.set("NEW POLYGON  |  Enter its attributes")
         self.open_attribute_form(polygon)
 
@@ -692,18 +873,26 @@ class MapEditor:
                     row[column] = value
                 row[self.geometry_name] = polygon
                 if editing_existing:
+                    self._push_undo("edit polygon attributes")
                     for column, value in row.items():
                         self.gdf.at[feature_index, column] = value
                     self.gdf.at[feature_index, self.geometry_name] = polygon
                     self._redraw_features()
                     self.select_feature(feature_index)
                 else:
+                    self._push_undo("create polygon")
                     new_row = gpd.GeoDataFrame([row], geometry=self.geometry_name, crs="EPSG:4326")
                     self.gdf = gpd.GeoDataFrame(
                         pd.concat([self.gdf, new_row], ignore_index=True),
                         geometry=self.geometry_name,
                         crs="EPSG:4326",
                     )
+                    if getattr(self, "_pending_polygon", None) is not None:
+                        try:
+                            self._pending_polygon.delete()
+                        except Exception:
+                            pass
+                        self._pending_polygon = None
                     self._redraw_features()
                     self.select_feature(self.gdf.index[-1])
                     self.mode_var.set("NEW POLYGON ADDED  |  Polygon remains visible on the map")
@@ -716,8 +905,36 @@ class MapEditor:
 
         buttons = ttk.Frame(dialog, padding=12)
         buttons.pack(fill="x")
+        ttk.Button(buttons, text="Add field", command=lambda: self._manage_fields(dialog, polygon, feature_index, "add")).pack(side="left")
+        ttk.Button(buttons, text="Remove field", command=lambda: self._manage_fields(dialog, polygon, feature_index, "remove")).pack(side="left", padx=5)
         ttk.Button(buttons, text="Save changes" if editing_existing else "Add polygon", command=save_attributes).pack(side="right")
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=8)
+
+    def _manage_fields(self, dialog, polygon, feature_index, action):
+        from tkinter import simpledialog
+        if action == "add":
+            name = simpledialog.askstring("Add attribute field", "New field name:", parent=dialog)
+            if not name:
+                return
+            name = name.strip()
+            if not name or name == self.geometry_name or name in self.gdf.columns:
+                messagebox.showwarning("Field not added", "Enter a new, unique field name.", parent=dialog)
+                return
+            self._push_undo("add attribute field")
+            self.gdf[name] = None
+        else:
+            removable = [str(c) for c in self.gdf.columns if c not in {self.geometry_name, "Location Code"}]
+            if not removable:
+                messagebox.showinfo("No removable fields", "Location Code is permanent.", parent=dialog)
+                return
+            name = simpledialog.askstring("Remove attribute field",
+                "Type the exact field name to remove:\n" + ", ".join(removable), parent=dialog)
+            if not name or name not in removable:
+                return
+            self._push_undo("remove attribute field")
+            self.gdf = self.gdf.drop(columns=[name])
+        dialog.destroy()
+        self.open_attribute_form(polygon, feature_index)
 
     def save_geojson(self):
         suggested = Path(self.output_base).name if self.output_base else "updated_layer"
