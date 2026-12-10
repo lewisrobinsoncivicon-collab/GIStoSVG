@@ -74,6 +74,7 @@ class GIS2SVG:
         bottom = ttk.Frame(main)
         bottom.pack(fill="x", pady=(14, 4))
         ttk.Button(bottom, text="Convert to SVG", command=self.convert).pack(side="left")
+        ttk.Button(bottom, text="Export layer to GeoJSON / JSON…", command=self.export_geojson).pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bottom, text="Ready", foreground="#555")
         self.status.pack(side="left", padx=12)
         ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. For a .gdb layer with no CRS, AirportGrid2007 is assigned automatically (coordinates are not reprojected). GeoJSON CRS information is preserved.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
@@ -212,6 +213,36 @@ class GIS2SVG:
         if hasattr(geom, "geoms"):
             return "".join(self.geometry_markup(part, tx, ty) for part in geom.geoms)
         return ""
+
+    def export_geojson(self):
+        """Export the currently selected layer as a GeoJSON/JSON file."""
+        if self.gdf is None:
+            messagebox.showwarning("No data", "Choose a GIS file and load a layer first.")
+            return
+        source_name = Path(self.source).stem if self.source else "layer"
+        path = filedialog.asksaveasfilename(
+            title="Export layer to GeoJSON",
+            defaultextension=".geojson",
+            initialfile=f"{source_name}.geojson",
+            filetypes=[("GeoJSON files", "*.geojson"), ("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        if Path(path).suffix.lower() not in {".geojson", ".json"}:
+            path += ".geojson"
+        try:
+            export_gdf = self.gdf.copy()
+            # GeoJSON is most interoperable in WGS84 longitude/latitude.
+            if export_gdf.crs is not None:
+                export_gdf = export_gdf.to_crs("EPSG:4326")
+            export_gdf.to_file(path, driver="GeoJSON", index=False)
+            self.status.config(text=f"Exported {len(export_gdf):,} features to GeoJSON")
+            messagebox.showinfo(
+                "Export finished",
+                f"GeoJSON saved to:\\n{path}\\n\\nFeatures exported: {len(export_gdf):,}\\nCoordinate system: EPSG:4326 (WGS84) when the source CRS is known.",
+            )
+        except Exception as e:
+            messagebox.showerror("GeoJSON export failed", self.error_message(e))
 
     def convert(self):
         if self.gdf is None:
