@@ -232,6 +232,26 @@ class GIS2SVG:
             path += ".geojson"
         try:
             export_gdf = self.gdf.copy()
+            # Keep the Power BI join key explicit and consistently named.
+            location_code_col = next(
+                (col for col in export_gdf.columns
+                 if str(col).strip().casefold() == "location code"),
+                None,
+            )
+            if location_code_col is None:
+                raise ValueError(
+                    "This layer does not contain a 'Location Code' field. "
+                    "Please check that you have selected the correct GDB layer."
+                )
+            if location_code_col != "Location Code":
+                if "Location Code" in export_gdf.columns:
+                    raise ValueError(
+                        "The layer contains more than one field that could be "
+                        "used as 'Location Code'. Please resolve the duplicate field names."
+                    )
+                export_gdf = export_gdf.rename(columns={location_code_col: "Location Code"})
+            # Keep the original Location Code values and data type unchanged
+            # so they can be matched to the corresponding CSV column.
             # GeoJSON is most interoperable in WGS84 longitude/latitude.
             if export_gdf.crs is not None:
                 export_gdf = export_gdf.to_crs("EPSG:4326")
@@ -239,7 +259,9 @@ class GIS2SVG:
             self.status.config(text=f"Exported {len(export_gdf):,} features to GeoJSON")
             messagebox.showinfo(
                 "Export finished",
-                f"GeoJSON saved to:\n{path}\n\nFeatures exported: {len(export_gdf):,}\nCoordinate system: EPSG:4326 (WGS84) when the source CRS is known.",
+                f"GeoJSON saved to:\n{path}\n\nFeatures exported: {len(export_gdf):,}"
+                f"\nLocation Code property: included ({location_code_col})"
+                "\nCoordinate system: EPSG:4326 (WGS84) when the source CRS is known.",
             )
         except Exception as e:
             messagebox.showerror("GeoJSON export failed", self.error_message(e))
