@@ -347,6 +347,7 @@ class MapEditor:
         self._clear_curve_markers()
         self.editing_vertices = True
         self.editing_curves = False
+        self._set_action("vertices")
         self._show_vertex_markers()
         self.mode_var.set("SELECTED  |  Yellow points are editable corners — drag a point to move it")
         self.status_var.set(f"Selected feature {feature_index}. Choose Edit points, Curve edge, Edit attributes or Delete polygon.")
