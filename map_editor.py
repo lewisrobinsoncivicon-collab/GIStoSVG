@@ -1244,10 +1244,12 @@ class MapEditor:
                     metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
                         f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
                     elements.append(f'<g opacity="0" pointer-events="none"{metadata}/>')
-                svg = ('<?xml version="1.0" encoding="UTF-8"?>\\n'
-                    f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}" data-crs-wkt="{crs}">\\n'
-                    f'<image x="0" y="0" width="{width}" height="{height}" href="data:image/png;base64,{image_data}" xlink:href="data:image/png;base64,{image_data}"/>\\n'
-                    + "\\n".join(elements) + '\\n</svg>\\n')
+                svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}" data-crs-wkt="{crs}">\n'
+                    f'<image x="0" y="0" width="{width}" height="{height}" href="data:image/png;base64,{image_data}" xlink:href="data:image/png;base64,{image_data}"/>\n'
+                    f'<rect x="5" y="{height-23}" width="{min(width-10, 980)}" height="18" fill="#ffffff" fill-opacity="0.88"/>\n'
+                    f'<text x="10" y="{height-10}" font-family="Arial" font-size="10" fill="#263238">{html.escape(self.attribution.cget("text"))}</text>\n'
+                    + "\n".join(elements) + '\n</svg>\n')
             else:
                 minx, miny, maxx, maxy = self.gdf.total_bounds
                 dx, dy = max(maxx-minx, 1e-12), max(maxy-miny, 1e-12)
@@ -1268,14 +1270,14 @@ class MapEditor:
                     markup = self._svg_geometry_markup(geom, tx, ty)
                     if markup:
                         elements.append(f"<g{metadata}>{markup}</g>")
-                svg = ('<?xml version="1.0" encoding="UTF-8"?>\\n'
-                    f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\\n'
-                    '<g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round">\\n'
-                    + "\\n".join(elements) + '\\n</g>\\n</svg>\\n')
+                svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\n'
+                    '<g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round">\n'
+                    + "\n".join(elements) + '\n</g>\n</svg>\n')
             Path(path).write_text(svg, encoding="utf-8")
             self.status_var.set(f"Exported {len(self.gdf):,} features to SVG.")
             mode = "with the current map background" if self.include_background_var.get() else "with editable vector shapes"
-            self._showinfo("SVG saved", f"Saved SVG {mode} to:\\n{path}")
+            self._showinfo("SVG saved", f"Saved SVG {mode} to:\n{path}")
         except Exception as exc:
             self._showerror("Could not save SVG", str(exc))
 
