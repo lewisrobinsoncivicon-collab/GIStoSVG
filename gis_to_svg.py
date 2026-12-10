@@ -36,7 +36,7 @@ AIRPORTGRID2007_WKT = '''PROJCRS["AirportGrid2007",
 class GIS2SVG:
     def __init__(self, root):
         self.root = root
-        root.title("GIS and SAV Tool")
+        root.title("GIS and SVG Tool")
         root.minsize(680, 520)
         root.configure(bg="#f3f6f7")
         style = ttk.Style(root)
@@ -97,9 +97,9 @@ class GIS2SVG:
                          highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x", pady=(0, 14))
         self._load_brand_logo(brand, height=46)
-        tk.Label(brand, text="GIS and SAV Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=20)
+        tk.Label(brand, text="GIS and SVG Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=20)
         self._load_civicon_app_icon(brand)
-        ttk.Label(main, text="GIS and SAV Tool", font=("Segoe UI", 18, "bold")).pack(anchor="w")
+        ttk.Label(main, text="GIS and SVG Tool", font=("Segoe UI", 18, "bold")).pack(anchor="w")
         ttk.Label(main, text="Convert, edit and export GIS layers using familiar file formats.", wraplength=700).pack(anchor="w", pady=(4, 16))
         f = ttk.LabelFrame(main, text="1. Input", padding=12)
         f.pack(fill="x", pady=5)
