@@ -26,11 +26,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install geopandas pyogrio tkintermapview pillow pyinstaller
 
+      - name: Download Civicon logo
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          Invoke-WebRequest -Uri "https://static.wixstatic.com/media/679eb0_ff92ff4889cc4153920b5d04e94db6ae~mv2.png" -OutFile "assets/CiviconLogoTransparent.png"
+          python -c "from PIL import Image; Image.open('assets/CiviconLogoTransparent.png').verify()"
+
       - name: Build standalone Windows executable
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed `
             --name GIS_to_SVG_Converter `
+            --add-data "assets;assets" `
             --collect-all geopandas `
             --collect-all pyogrio `
             --collect-all pyproj `
