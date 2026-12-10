@@ -45,8 +45,11 @@ class GIS2SVG:
         f = ttk.LabelFrame(main, text="1. Input", padding=12)
         f.pack(fill="x", pady=5)
         self.file_label = ttk.Label(f, text="No input selected", wraplength=510)
-        self.file_label.pack(side="left", fill="x", expand=True)
-        ttk.Button(f, text="Choose GeoJSON or .gdb folder…", command=self.choose_input).pack(side="right")
+        self.file_label.pack(side="top", anchor="w", fill="x", expand=True, pady=(0, 8))
+        buttons = ttk.Frame(f)
+        buttons.pack(side="top", anchor="w", fill="x")
+        ttk.Button(buttons, text="Choose GeoJSON file…", command=self.choose_geojson).pack(side="left")
+        ttk.Button(buttons, text="Choose .gdb folder…", command=self.choose_gdb).pack(side="left", padx=(8, 0))
         l = ttk.LabelFrame(main, text="2. Layer", padding=12)
         l.pack(fill="x", pady=5)
         self.layer_var = tk.StringVar()
@@ -90,12 +93,32 @@ class GIS2SVG:
                 path += ".svg"
             self.output_var.set(path)
 
-    def choose_input(self):
-        path = filedialog.askopenfilename(title="Choose GeoJSON", filetypes=[("GeoJSON", "*.geojson *.json"), ("All files", "*.*")])
-        if not path:
-            path = filedialog.askdirectory(title="Or select a File Geodatabase (.gdb) folder")
-        if not path:
-            return
+    def choose_geojson(self):
+        """Choose an individual GeoJSON/JSON file."""
+        path = filedialog.askopenfilename(
+            title="Choose GeoJSON file",
+            filetypes=[("GeoJSON files", "*.geojson *.json"), ("All files", "*.*")],
+        )
+        if path:
+            self.load_input(path)
+
+    def choose_gdb(self):
+        """Choose the .gdb directory itself, without browsing inside it."""
+        path = filedialog.askdirectory(
+            title="Select the File Geodatabase (.gdb) folder",
+            mustexist=True,
+        )
+        if path:
+            if not Path(path).name.lower().endswith(".gdb"):
+                messagebox.showwarning(
+                    "Select a .gdb folder",
+                    "Please select the folder whose name ends in .gdb.",
+                )
+                return
+            self.load_input(path)
+
+    def load_input(self, path):
+        """Load a selected GeoJSON file or File Geodatabase folder."""
         self.source = path
         self.file_label.config(text=path)
         src = Path(path)
@@ -108,6 +131,7 @@ class GIS2SVG:
             self.layer_combo.current(0)
             self.load_layer()
         except Exception as e:
+            self.gdf = None
             messagebox.showerror("Could not read input", self.error_message(e))
 
     def load_layer(self, _event=None):
