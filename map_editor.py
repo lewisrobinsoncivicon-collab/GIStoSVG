@@ -186,7 +186,7 @@ class MapEditor:
         self._add_action_button(toolbar, "vertices", "Edit points", self.toggle_vertex_edit)
         self._add_action_button(toolbar, "move", "Move polygon", self.start_move_polygon)
         self._add_action_button(toolbar, "add_vertex", "Add point", self.start_add_vertex)
-        ttk.Button(toolbar, text="Curve edge", command=self.toggle_curve_edit).pack(side="left", padx=3)
+        self._add_action_button(toolbar, "curve", "Curve edge", self.toggle_curve_edit)
         ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=3)
         ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left", padx=3)
         ttk.Button(toolbar, text="Save updated GeoJSON…", command=self.save_geojson).pack(side="right")
@@ -325,6 +325,8 @@ class MapEditor:
     def select_feature(self, feature_index):
         if feature_index is None or feature_index not in self.gdf.index:
             return
+        if feature_index == self.selected_index and self.action_mode == "add_vertex":
+            return
         self.cancel_action(keep_selection=True)
         self.selected_index = feature_index
         for shape in self.feature_polygons:
@@ -400,6 +402,7 @@ class MapEditor:
             return
         self.editing_curves = not self.editing_curves
         self._clear_curve_markers()
+        self._set_action("curve" if self.editing_curves else None)
         if self.editing_curves:
             self.editing_vertices = False
             self._clear_vertex_markers()
@@ -441,6 +444,7 @@ class MapEditor:
             self._register_handle_items(marker, "curve", i)
 
     def _begin_curve_drag(self, edge_index, _event=None):
+        self._push_undo("reshape polygon edge")
         self.mode_var.set("RESHAPING EDGE  |  Drag the purple handle; release to finish")
         return "break"
 
@@ -925,7 +929,18 @@ class MapEditor:
         ttk.Button(buttons, text="Add field", command=lambda: self._manage_fields(dialog, polygon, feature_index, "add")).pack(side="left")
         ttk.Button(buttons, text="Remove field", command=lambda: self._manage_fields(dialog, polygon, feature_index, "remove")).pack(side="left", padx=5)
         ttk.Button(buttons, text="Save changes" if editing_existing else "Add polygon", command=save_attributes).pack(side="right")
-        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=8)
+        ttk.Button(buttons, text="Cancel", command=lambda: self._cancel_attribute_dialog(dialog, editing_existing)).pack(side="right", padx=8)
+
+    def _cancel_attribute_dialog(self, dialog, editing_existing):
+        if not editing_existing and getattr(self, "_pending_polygon", None) is not None:
+            try:
+                self._pending_polygon.delete()
+            except Exception:
+                pass
+            self._pending_polygon = None
+        dialog.destroy()
+        self._set_action(None)
+        self.mode_var.set("READY  |  Select a polygon or choose a tool")
 
     def _manage_fields(self, dialog, polygon, feature_index, action):
         from tkinter import simpledialog
