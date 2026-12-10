@@ -624,16 +624,21 @@ class MapEditor:
         return None
 
     def _canvas_button_press(self, event):
+        # Edit tools own the complete press/drag/release gesture. Do not let the
+        # map widget initialise a pan while one of these tools is active.
         if self.action_mode == "move" and self.selected_index is not None:
             try:
                 lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
                 geom = self.gdf.loc[self.selected_index, self.geometry_name]
-                if geom is not None and geom.covers(Point(float(lon), float(lat))):
+                if geom is not None and geom.buffer(0.000002).covers(Point(float(lon), float(lat))):
                     self._begin_polygon_move(event)
                     return "break"
-            except Exception:
-                pass
-            self.status_var.set("Click inside the selected polygon to move it. Map panning is paused in this mode.")
+            except Exception as exc:
+                self.status_var.set(f"Move tool could not read this map position: {exc}")
+            self.status_var.set("Click directly inside the selected polygon, then drag. Map panning is disabled in Move mode.")
+            return "break"
+        if self.action_mode == "add_vertex" and self.selected_index is not None:
+            self.map_widget.fading_possible = False
             return "break"
         handle = self._find_handle_at(event.x, event.y)
         if handle is not None:
@@ -662,6 +667,7 @@ class MapEditor:
             return "break"
         if self.action_mode == "add_vertex":
             self._update_vertex_preview(event)
+            return "break"
         return self.map_widget.mouse_move(event)
 
     def _canvas_button_release(self, event):
@@ -681,6 +687,14 @@ class MapEditor:
             self.map_widget.fading_possible = True
             self.map_widget.canvas.configure(cursor="")
             self.status_var.set("Polygon repositioned. Save to keep the change.")
+            return "break"
+        if self.action_mode == "add_vertex" and self.selected_index is not None:
+            try:
+                lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+                self._insert_vertex_at(float(lat), float(lon))
+            except Exception as exc:
+                self.status_var.set(f"Could not add a boundary point: {exc}")
+            self.map_widget.fading_possible = True
             return "break"
         if self.action_mode == "move":
             return "break"
@@ -707,6 +721,7 @@ class MapEditor:
         self._move_original = self.gdf.loc[self.selected_index, self.geometry_name]
         self.map_widget.fading_possible = False
         self.map_widget.canvas.configure(cursor="fleur")
+        self.map_widget.fading_possible = False
         self.mode_var.set("MOVE POLYGON  |  Drag to reposition without changing its shape")
 
     def _drag_polygon(self, event):
@@ -843,7 +858,7 @@ class MapEditor:
             self._showinfo("Select a polygon", "Select a polygon first.")
             return
         geom = self.gdf.loc[self.selected_index, self.geometry_name]
-        if geom is None or geom.geom_type != "Polygon":
+        if geom is None or geom.geom_type not in ("Polygon", "MultiPolygon"):
             self._showinfo("Select a polygon", "Add point is available for Polygon and MultiPolygon features.")
             return
         self.cancel_action(keep_selection=True)
@@ -860,7 +875,9 @@ class MapEditor:
         try:
             lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
             geom = self.gdf.loc[self.selected_index, self.geometry_name]
-            nearest = nearest_points(geom.exterior, Point(lon, lat))[0]
+            parts = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+            nearest = nearest_points(min((part.exterior for part in parts),
+                key=lambda ring: ring.distance(Point(lon, lat))), Point(lon, lat))[0]
             self._vertex_preview.set_position(float(nearest.y), float(nearest.x))
         except Exception:
             pass
