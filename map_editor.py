@@ -399,6 +399,9 @@ class MapEditor:
             self.status_var.set("Point editing finished.")
 
     def toggle_curve_edit(self):
+        if self.action_mode == "curve":
+            self.deselect_feature()
+            return
         if self.selected_index is None or self.selected_index not in self.gdf.index:
             messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
             return
@@ -531,12 +534,14 @@ class MapEditor:
     def _canvas_button_press(self, event):
         handle = self._find_handle_at(event.x, event.y)
         if handle is None and self.action_mode == "move" and self.selected_index is not None:
-            for shape in self.feature_polygons:
-                if getattr(shape, "feature_index", None) == self.selected_index:
-                    item = getattr(shape, "canvas_polygon", None)
-                    if item and item in self.map_widget.canvas.find_overlapping(event.x, event.y, event.x, event.y):
-                        self._begin_polygon_move(event)
-                        return "break"
+            try:
+                lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+                selected_geom = self.gdf.loc[self.selected_index, self.geometry_name]
+                if selected_geom is not None and selected_geom.covers(Point(float(lon), float(lat))):
+                    self._begin_polygon_move(event)
+                    return "break"
+            except Exception:
+                pass
         if handle is None:
             return None
         self.active_drag_type, index = handle
@@ -584,6 +589,16 @@ class MapEditor:
     def _canvas_hover(self, event):
         if self.action_mode == "add_vertex":
             self._update_vertex_preview(event)
+        elif self.action_mode == "move" and self.selected_index is not None:
+            try:
+                lat, lon = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+                geom = self.gdf.loc[self.selected_index, self.geometry_name]
+                can_move = geom is not None and geom.covers(Point(float(lon), float(lat)))
+                self.map_widget.canvas.configure(cursor="fleur" if can_move else "")
+            except Exception:
+                self.map_widget.canvas.configure(cursor="")
+        else:
+            self.map_widget.canvas.configure(cursor="")
         return None
 
     def _begin_polygon_move(self, event):
@@ -672,6 +687,7 @@ class MapEditor:
         self._clear_vertex_markers()
         self._clear_curve_markers()
         self._set_action(None)
+        self.map_widget.canvas.configure(cursor="")
         for shape in self.feature_polygons:
             shape.outline_color, shape.fill_color, shape.border_width = "#315b78", "#b9dff5", 2
             shape.draw()
@@ -693,10 +709,14 @@ class MapEditor:
         self._clear_vertex_markers()
         self._clear_curve_markers()
         self._set_action(None)
+        self.map_widget.canvas.configure(cursor="")
         if not keep_selection:
             self.mode_var.set("READY  |  Select a polygon or choose a tool")
 
     def start_move_polygon(self):
+        if self.action_mode == "move":
+            self.deselect_feature()
+            return
         if self.selected_index is None:
             messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
             return
@@ -706,6 +726,9 @@ class MapEditor:
         self.status_var.set("Drag inside the selected polygon to move it without changing its shape.")
 
     def start_add_vertex(self):
+        if self.action_mode == "add_vertex":
+            self.deselect_feature()
+            return
         if self.selected_index is None:
             messagebox.showinfo("Select a polygon", "Select a polygon first.")
             return
@@ -715,6 +738,7 @@ class MapEditor:
             return
         self.cancel_action(keep_selection=True)
         self._set_action("add_vertex")
+        self._show_vertex_markers()
         self._vertex_preview = self.map_widget.set_marker(geom.centroid.y, geom.centroid.x,
             marker_color_circle="#ff8c00", marker_color_outside="#ffffff")
         self.mode_var.set("ADD POINT  |  Hover over the boundary and click to insert a point")
@@ -746,10 +770,12 @@ class MapEditor:
             self.status_var.set("That point would make the polygon invalid; try another position.")
             return
         self._push_undo("add polygon vertex")
-        self.gdf.at[self.selected_index, self.geometry_name] = updated
+        selected = self.selected_index
+        self.gdf.at[selected, self.geometry_name] = updated
         self._redraw_features()
-        self.select_feature(self.selected_index)
-        self.status_var.set("Boundary point added. Save to keep the change.")
+        self.select_feature(selected)
+        self.start_add_vertex()
+        self.status_var.set("Boundary point added. Existing corners and the new point are shown. Click another boundary position to add more, or click Add point again to finish.")
 
     def start_drawing(self):
         self.cancel_drawing()
@@ -846,6 +872,10 @@ class MapEditor:
         dialog.title("Edit polygon attributes" if editing_existing else "Enter new shape attributes")
         dialog.geometry("540x620")
         dialog.transient(self.window)
+        dialog.lift()
+        dialog.attributes("-topmost", True)
+        dialog.after(250, lambda: dialog.attributes("-topmost", False))
+        dialog.focus_force()
         dialog.grab_set()
 
         ttk.Label(
