@@ -159,7 +159,7 @@ class MapEditor:
 
         self.window = tk.Toplevel(parent)
         self.window.transient(parent)
-        self.window.title("Civicon | GIS Map Editor")
+        self.window.title("GIS and SAV Tool")
         self.window.configure(bg="#f3f6f7")
         style = ttk.Style(self.window)
         style.configure("Toolbar.TLabel", background="#f3f6f7", foreground="#536975",
@@ -168,7 +168,7 @@ class MapEditor:
         style.map("Toolbar.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
         style.configure("Tool.TButton", padding=(10, 6), background="#ffffff", foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
         style.map("Tool.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
-        style.configure("ToolActive.TButton", padding=(10, 6), background="#008f89", foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9, "bold"))
+        style.configure("ToolActive.TButton", padding=(10, 6), background="#008f89", foreground="#ffffff", borderwidth=0, font=("Segoe UI", 9))
         style.map("ToolActive.TButton", background=[("active", "#00716d")])
         style.configure("Accent.TButton", padding=(10, 6), background="#ffffff", foreground="#183b4a", borderwidth=0, font=("Segoe UI", 9))
         style.map("Accent.TButton", background=[("active", "#edf2f3"), ("pressed", "#e1e9eb")])
@@ -212,7 +212,7 @@ class MapEditor:
                          highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x")
         self._load_brand_logo(brand, height=42)
-        tk.Label(brand, text="GIS and SVG Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=18)
+        tk.Label(brand, text="GIS and SAV Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=18)
         self._load_civicon_app_icon(brand)
 
         toolbar = ttk.Frame(self.window, padding=(10, 9, 10, 5))
@@ -660,8 +660,16 @@ class MapEditor:
                 if geom is not None and not geom.is_empty and geom.geom_type in ("Polygon", "MultiPolygon") and geom.covers(clicked_point):
                     hit_index = feature_index
                     break
+            # While drawing, map clicks always add drawing points. A click on
+            # empty background may clear an old selection, but must not end drawing.
+            if self.drawing:
+                if hit_index is None and self.selected_index is not None:
+                    self.deselect_feature()
+                    self._set_action("draw")
+                    self.mode_var.set("DRAWING  |  Click boundary points; click the first point again to close")
+                return self.map_widget.mouse_click(event)
             if hit_index is None:
-                if self.selected_index is not None or self.action_mode is not None or self.drawing:
+                if self.selected_index is not None or self.action_mode is not None:
                     self.deselect_feature()
                     self.cancel_action()
                 return self.map_widget.mouse_click(event)
