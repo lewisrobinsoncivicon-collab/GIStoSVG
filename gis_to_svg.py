@@ -6,6 +6,26 @@ from tkinter import filedialog, messagebox, ttk
 
 import geopandas as gpd
 
+# Used only when a File Geodatabase layer has no CRS metadata. This assigns
+# the CRS without changing/reprojecting any coordinate values.
+AIRPORTGRID2007_WKT = '''PROJCRS["AirportGrid2007",
+    BASEGEOGCRS["OSGB36",
+        DATUM["Ordnance Survey of Great Britain 1936",
+            ELLIPSOID["Airy 1830",6377563.396,299.3249646,LENGTHUNIT["metre",1]]],
+        PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],
+        ID["EPSG",4277]],
+    CONVERSION["AirportGrid2007",
+        METHOD["Transverse Mercator",ID["EPSG",9807]],
+        PARAMETER["Latitude of natural origin",51.4701102238889,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8801]],
+        PARAMETER["Longitude of natural origin",-0.06958333333336,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8802]],
+        PARAMETER["Scale factor at natural origin",1,SCALEUNIT["unity",1],ID["EPSG",8805]],
+        PARAMETER["False easting",33880.899,LENGTHUNIT["metre",1],ID["EPSG",8806]],
+        PARAMETER["False northing",5568.182,LENGTHUNIT["metre",1],ID["EPSG",8807]]],
+    CS[Cartesian,2],
+        AXIS["easting (E)",east,ORDER[1],LENGTHUNIT["metre",1]],
+        AXIS["northing (N)",north,ORDER[2],LENGTHUNIT["metre",1]]]
+'''
+
 
 class GIS2SVG:
     def __init__(self, root):
@@ -53,7 +73,7 @@ class GIS2SVG:
         ttk.Button(bottom, text="Convert to SVG", command=self.convert).pack(side="left")
         self.status = ttk.Label(bottom, text="Ready", foreground="#555")
         self.status.pack(side="left", padx=12)
-        ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. A .gdb is a folder; select the folder ending in .gdb.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
+        ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. For a .gdb layer with no CRS, AirportGrid2007 is assigned automatically (coordinates are not reprojected). GeoJSON CRS information is preserved.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
 
     def choose_output(self):
         """Let the user choose the destination SVG file."""
@@ -96,6 +116,11 @@ class GIS2SVG:
         try:
             name = self.layer_var.get()
             self.gdf = gpd.read_file(self.source, layer=None if name == "(default layer)" else name)
+            is_gdb = Path(self.source).is_dir() and Path(self.source).name.lower().endswith(".gdb")
+            crs_note = ""
+            if is_gdb and self.gdf.crs is None:
+                self.gdf = self.gdf.set_crs(AIRPORTGRID2007_WKT)
+                crs_note = " | AirportGrid2007 assigned"
             if self.gdf.empty:
                 raise ValueError("The selected layer contains no features.")
             fields = [str(c) for c in self.gdf.columns if c != self.gdf.geometry.name]
@@ -103,7 +128,7 @@ class GIS2SVG:
                 raise ValueError("No attribute fields were found.")
             self.field_combo["values"] = fields
             self.field_combo.current(0)
-            self.status.config(text=f"{len(self.gdf):,} features loaded")
+            self.status.config(text=f"{len(self.gdf):,} features loaded{crs_note}")
         except Exception as e:
             self.gdf = None
             messagebox.showerror("Could not load layer", self.error_message(e))
