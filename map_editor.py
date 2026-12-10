@@ -1,4 +1,5 @@
 import io
+import json
 import re
 from contextlib import closing
 import sqlite3
@@ -132,8 +133,22 @@ class MapEditor:
 
         self.window = tk.Toplevel(parent)
         self.window.title("GIS Map Editor")
-        self.window.geometry("1180x780")
         self.window.minsize(800, 560)
+        self.settings_path = Path.home() / "AppData" / "Local" / "GIStoSVG" / "map_editor_window.json"
+        if not self.settings_path.parent.exists():
+            self.settings_path = Path.home() / ".gis_to_svg" / "map_editor_window.json"
+        try:
+            saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            self.window.geometry(saved.get("geometry", "1180x780"))
+            if saved.get("maximized", True):
+                self.window.state("zoomed")
+        except Exception:
+            self.window.geometry("1180x780")
+            try:
+                self.window.state("zoomed")
+            except tk.TclError:
+                pass
+        self.window.protocol("WM_DELETE_WINDOW", self.close_window)
 
         self.drawing = False
         self.draw_points = []
@@ -142,6 +157,9 @@ class MapEditor:
         self.feature_polygons = []
         self.feature_paths = []
         self.feature_markers = []
+        self.selected_index = None
+        self.vertex_markers = []
+        self.editing_vertices = False
 
         toolbar = ttk.Frame(self.window, padding=(8, 8, 8, 4))
         toolbar.pack(fill="x")
@@ -152,6 +170,10 @@ class MapEditor:
         ttk.Button(toolbar, text="Finish polygon", command=self.finish_drawing).pack(side="left", padx=5)
         ttk.Button(toolbar, text="Undo point", command=self.undo_point).pack(side="left")
         ttk.Button(toolbar, text="Cancel", command=self.cancel_drawing).pack(side="left", padx=5)
+        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Button(toolbar, text="Edit points", command=self.toggle_vertex_edit).pack(side="left")
+        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected).pack(side="left")
         ttk.Button(toolbar, text="Save updated GeoJSON…", command=self.save_geojson).pack(side="right")
 
         self.status_var = tk.StringVar(value="Ready. Choose Draw polygon, then click around the map.")
@@ -205,7 +227,7 @@ class MapEditor:
             self.map_widget.set_position(51.5, -0.1)
             self.map_widget.set_zoom(6)
 
-    def _add_polygon(self, geom):
+    def _add_polygon(self, geom, feature_index=None):
         coords = [(float(y), float(x)) for x, y in geom.exterior.coords]
         if len(coords) >= 3:
             self.feature_polygons.append(
@@ -214,19 +236,128 @@ class MapEditor:
                     fill_color="#3388ff",
                     outline_color="#174a80",
                     border_width=2,
+                    command=lambda _shape, idx=feature_index: self.select_feature(idx),
                 )
             )
 
+    def close_window(self):
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_path.write_text(json.dumps({
+                "geometry": self.window.geometry(),
+                "maximized": self.window.state() == "zoomed",
+            }), encoding="utf-8")
+        except Exception:
+            pass
+        self.window.destroy()
+
+    def select_feature(self, feature_index):
+        if feature_index is None or feature_index not in self.gdf.index:
+            return
+        self.selected_index = feature_index
+        for shape in self.feature_polygons:
+            shape.outline_color = "#174a80"
+            shape.border_width = 2
+            shape.draw()
+        self.status_var.set(f"Selected feature {feature_index}. Edit its points or attributes, or delete it.")
+        if self.editing_vertices:
+            self._show_vertex_markers()
+
+    def _redraw_features(self):
+        self._clear_vertex_markers()
+        for obj in self.feature_polygons + self.feature_paths + self.feature_markers:
+            try:
+                obj.delete()
+            except Exception:
+                pass
+        self.feature_polygons, self.feature_paths, self.feature_markers = [], [], []
+        self.draw_existing_features()
+
+    def delete_selected(self):
+        if self.selected_index is None or self.selected_index not in self.gdf.index:
+            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            return
+        if not messagebox.askyesno("Delete polygon", "Delete this feature from the working copy?"):
+            return
+        self.gdf = self.gdf.drop(index=self.selected_index).reset_index(drop=True)
+        self.selected_index = None
+        self._redraw_features()
+        self.status_var.set("Feature deleted from the working copy. Save to keep the change.")
+
+    def edit_selected_attributes(self):
+        if self.selected_index is None or self.selected_index not in self.gdf.index:
+            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            return
+        self.open_attribute_form(self.gdf.loc[self.selected_index, self.geometry_name], self.selected_index)
+
+    def toggle_vertex_edit(self):
+        if self.selected_index is None or self.selected_index not in self.gdf.index:
+            messagebox.showinfo("Select a polygon", "Click a polygon on the map first.")
+            return
+        self.editing_vertices = not self.editing_vertices
+        self._clear_vertex_markers()
+        if self.editing_vertices:
+            self._show_vertex_markers()
+            self.status_var.set("Drag a round handle to move a polygon corner. Click Edit points again to finish.")
+        else:
+            self.status_var.set("Point editing finished.")
+
+    def _clear_vertex_markers(self):
+        for marker in self.vertex_markers:
+            try:
+                marker.delete()
+            except Exception:
+                pass
+        self.vertex_markers = []
+
+    def _show_vertex_markers(self):
+        geom = self.gdf.loc[self.selected_index, self.geometry_name]
+        if geom is None or geom.geom_type != "Polygon":
+            self.status_var.set("Point editing currently supports single Polygon features.")
+            return
+        for i, (lon, lat) in enumerate(list(geom.exterior.coords)[:-1]):
+            marker = self.map_widget.set_marker(
+                float(lat), float(lon),
+                marker_color_circle="#ff8c00",
+                marker_color_outside="#ffffff",
+            )
+            self.vertex_markers.append(marker)
+            for item in (marker.polygon, marker.big_circle):
+                if item:
+                    self.map_widget.canvas.tag_bind(
+                        item, "<B1-Motion>",
+                        lambda event, vertex=i: self._drag_vertex(vertex, event),
+                    )
+
+    def _drag_vertex(self, vertex_index, event):
+        if not self.editing_vertices or self.selected_index is None:
+            return
+        try:
+            lon, lat = self.map_widget.convert_canvas_coords_to_decimal_coords(event.x, event.y)
+            geom = self.gdf.loc[self.selected_index, self.geometry_name]
+            coords = list(geom.exterior.coords)[:-1]
+            coords[vertex_index] = (float(lon), float(lat))
+            updated = Polygon(coords)
+            if updated.is_valid:
+                self.gdf.at[self.selected_index, self.geometry_name] = updated
+                self.vertex_markers[vertex_index].set_position(float(lat), float(lon))
+                for shape in self.feature_polygons:
+                    shape.position_list = [(y, x) for x, y in updated.exterior.coords]
+                    shape.draw()
+                self.status_var.set("Boundary point moved. Save to keep the change.")
+        except Exception:
+            pass
+
     def draw_existing_features(self):
-        for _, row in self.gdf.iterrows():
+        for feature_index, row in self.gdf.iterrows():
             geom = row[self.geometry_name]
             if geom is None or geom.is_empty:
                 continue
             if geom.geom_type == "Polygon":
-                self._add_polygon(geom)
+                self._add_polygon(geom, feature_index)
             elif geom.geom_type == "MultiPolygon":
                 for part in geom.geoms:
-                    self._add_polygon(part)
+                    self._add_polygon(part, feature_index)
             elif geom.geom_type in ("LineString", "LinearRing"):
                 coords = [(float(y), float(x)) for x, y in geom.coords]
                 if len(coords) >= 2:
@@ -245,16 +376,21 @@ class MapEditor:
     def start_drawing(self):
         self.cancel_drawing()
         self.drawing = True
-        self.status_var.set("Drawing: click at each corner of the new polygon, then choose Finish polygon.")
+        self.status_var.set("Click each corner, then click the first point again to close the polygon.")
 
     def map_clicked(self, coordinates):
         if not self.drawing:
             return
-        lat, lon = coordinates
-        self.draw_points.append((float(lat), float(lon)))
+        lat, lon = float(coordinates[0]), float(coordinates[1])
+        if len(self.draw_points) >= 3:
+            first_lat, first_lon = self.draw_points[0]
+            if ((lat - first_lat) ** 2 + (lon - first_lon) ** 2) ** 0.5 < 0.00012:
+                self.finish_drawing()
+                return
+        self.draw_points.append((lat, lon))
         self._refresh_preview()
         self.status_var.set(
-            f"Drawing polygon: {len(self.draw_points)} point(s). Add more corners or choose Finish polygon."
+            f"Drawing polygon: {len(self.draw_points)} point(s). Click the first point again to finish."
         )
 
     def _refresh_preview(self):
@@ -304,16 +440,18 @@ class MapEditor:
         self.cancel_drawing()
         self.open_attribute_form(polygon)
 
-    def open_attribute_form(self, polygon):
+    def open_attribute_form(self, polygon, feature_index=None):
+        editing_existing = feature_index is not None
         dialog = tk.Toplevel(self.window)
-        dialog.title("Enter new shape attributes")
+        dialog.title("Edit polygon attributes" if editing_existing else "Enter new shape attributes")
         dialog.geometry("540x620")
         dialog.transient(self.window)
         dialog.grab_set()
 
         ttk.Label(
             dialog,
-            text="Enter the details for this new polygon. The existing layer fields are shown below.",
+            text=("Update the details for this polygon." if editing_existing else
+                  "Enter the details for this new polygon. The existing layer fields are shown below."),
             wraplength=500,
         ).pack(anchor="w", padx=12, pady=10)
 
@@ -332,7 +470,8 @@ class MapEditor:
         attribute_columns = [c for c in self.gdf.columns if c != self.geometry_name]
         for index, column in enumerate(attribute_columns):
             ttk.Label(fields_frame, text=str(column)).grid(row=index, column=0, sticky="w", padx=(0, 10), pady=4)
-            variable = tk.StringVar()
+            current = self.gdf.loc[feature_index, column] if editing_existing else ""
+            variable = tk.StringVar(value="" if pd.isna(current) else str(current))
             ttk.Entry(fields_frame, textvariable=variable, width=38).grid(row=index, column=1, sticky="ew", pady=4)
             variables[column] = variable
         fields_frame.columnconfigure(1, weight=1)
@@ -356,21 +495,30 @@ class MapEditor:
                             value = raw
                     row[column] = value
                 row[self.geometry_name] = polygon
-                new_row = gpd.GeoDataFrame([row], geometry=self.geometry_name, crs="EPSG:4326")
-                self.gdf = gpd.GeoDataFrame(
-                    pd.concat([self.gdf, new_row], ignore_index=True),
-                    geometry=self.geometry_name,
-                    crs="EPSG:4326",
-                )
-                self._add_polygon(polygon)
+                if editing_existing:
+                    for column, value in row.items():
+                        self.gdf.at[feature_index, column] = value
+                    self.gdf.at[feature_index, self.geometry_name] = polygon
+                    self._redraw_features()
+                    self.selected_index = feature_index
+                else:
+                    new_row = gpd.GeoDataFrame([row], geometry=self.geometry_name, crs="EPSG:4326")
+                    self.gdf = gpd.GeoDataFrame(
+                        pd.concat([self.gdf, new_row], ignore_index=True),
+                        geometry=self.geometry_name,
+                        crs="EPSG:4326",
+                    )
+                    self._add_polygon(polygon, self.gdf.index[-1])
                 dialog.destroy()
-                self.status_var.set(f"New polygon added. Layer now contains {len(self.gdf):,} features. Save to a new GeoJSON file.")
+                self.status_var.set(
+                    f"Polygon {'updated' if editing_existing else 'added'}. Layer contains {len(self.gdf):,} features. Save to a new GeoJSON file."
+                )
             except Exception as exc:
                 messagebox.showerror("Could not add polygon", f"Please check the values you entered.\n\n{exc}", parent=dialog)
 
         buttons = ttk.Frame(dialog, padding=12)
         buttons.pack(fill="x")
-        ttk.Button(buttons, text="Add polygon", command=save_attributes).pack(side="right")
+        ttk.Button(buttons, text="Save changes" if editing_existing else "Add polygon", command=save_attributes).pack(side="right")
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=8)
 
     def save_geojson(self):
