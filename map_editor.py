@@ -14,7 +14,8 @@ import geopandas as gpd
 import pandas as pd
 import requests
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import nearest_points, translate
+from shapely.affinity import translate
+from shapely.ops import nearest_points
 from tkintermapview import TkinterMapView
 
 
