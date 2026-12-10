@@ -1,11 +1,102 @@
+import io
+import re
+import sqlite3
+import threading
+import time
+from email.utils import parsedate_to_datetime
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import geopandas as gpd
 import pandas as pd
-from shapely.geometry import Polygon, MultiPolygon, LineString, MultiLineString, Point, MultiPoint
+import requests
+from shapely.geometry import Polygon
 from tkintermapview import TkinterMapView
+
+
+class CachedTkinterMapView(TkinterMapView):
+    """Map widget with policy-friendly on-demand tile caching."""
+
+    def __init__(self, *args, cache_path, **kwargs):
+        self.cache_path = str(cache_path)
+        self.cache_lock = threading.Lock()
+        with sqlite3.connect(self.cache_path) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS tile_cache "
+                "(url TEXT PRIMARY KEY, image BLOB NOT NULL, expires REAL NOT NULL, "
+                "etag TEXT, last_modified TEXT)"
+            )
+        super().__init__(*args, **kwargs)
+
+    def pre_cache(self):
+        # Only request tiles needed for the visible map; do not bulk-prefetch areas.
+        while getattr(self, "running", False):
+            time.sleep(0.25)
+
+    @staticmethod
+    def _expiry(headers, now):
+        cache_control = headers.get("Cache-Control", "")
+        match = re.search(r"(?:^|,)\\s*max-age\\s*=\\s*(\\d+)", cache_control, re.I)
+        if match:
+            return now + int(match.group(1))
+        expires = headers.get("Expires")
+        if expires:
+            try:
+                return parsedate_to_datetime(expires).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                pass
+        # OSM's tile policy specifies a seven-day minimum when cache headers
+        # cannot be interpreted.
+        return now + 7 * 24 * 60 * 60
+
+    def request_image_from_server(self, tile_server, zoom, x, y):
+        url = tile_server.replace("{x}", str(x)).replace("{y}", str(y)).replace("{z}", str(zoom))
+        now = time.time()
+        with self.cache_lock:
+            with sqlite3.connect(self.cache_path) as connection:
+                row = connection.execute(
+                    "SELECT image, expires, etag, last_modified FROM tile_cache WHERE url=?",
+                    (url,),
+                ).fetchone()
+
+        if row and row[1] > now:
+            return io.BytesIO(row[0])
+
+        headers = {"User-Agent": self.user_agent}
+        if row and row[2]:
+            headers["If-None-Match"] = row[2]
+        if row and row[3]:
+            headers["If-Modified-Since"] = row[3]
+
+        try:
+            response = requests.get(url, headers=headers, timeout=20)
+            if response.status_code == 304 and row:
+                expiry = self._expiry(response.headers, now)
+                with self.cache_lock:
+                    with sqlite3.connect(self.cache_path) as connection:
+                        connection.execute(
+                            "UPDATE tile_cache SET expires=? WHERE url=?",
+                            (expiry, url),
+                        )
+                return io.BytesIO(row[0])
+
+            response.raise_for_status()
+            image_data = response.content
+            expiry = self._expiry(response.headers, now)
+            with self.cache_lock:
+                with sqlite3.connect(self.cache_path) as connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO tile_cache "
+                        "(url, image, expires, etag, last_modified) VALUES (?, ?, ?, ?, ?)",
+                        (url, image_data, expiry, response.headers.get("ETag"),
+                         response.headers.get("Last-Modified")),
+                    )
+            return io.BytesIO(image_data)
+        except Exception:
+            if row:
+                return io.BytesIO(row[0])
+            raise
 
 
 class MapEditor:
@@ -67,17 +158,15 @@ class MapEditor:
         except Exception:
             cache_dir = Path.home() / ".gis_to_svg"
             cache_dir.mkdir(parents=True, exist_ok=True)
-        self.map_widget = TkinterMapView(
+        self.map_widget = CachedTkinterMapView(
             self.window,
             width=1100,
             height=650,
             corner_radius=0,
-            database_path=str(cache_dir / "map_tiles.db"),
+            cache_path=cache_dir / "map_tiles.sqlite3",
             user_agent="GIS-to-SVG-Converter/1.0",
         )
         self.map_widget.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        if hasattr(self.map_widget, "set_user_agent"):
-            self.map_widget.set_user_agent("GIS-to-SVG-Converter/1.0")
         self.map_widget.set_tile_server(self.ROAD_TILES, max_zoom=19)
         self.map_widget.add_left_click_map_command(self.map_clicked)
 
