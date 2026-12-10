@@ -1,5 +1,6 @@
 import io
 import re
+from contextlib import closing
 import sqlite3
 import threading
 import time
@@ -21,12 +22,13 @@ class CachedTkinterMapView(TkinterMapView):
     def __init__(self, *args, cache_path, **kwargs):
         self.cache_path = str(cache_path)
         self.cache_lock = threading.Lock()
-        with sqlite3.connect(self.cache_path) as connection:
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS tile_cache "
-                "(url TEXT PRIMARY KEY, image BLOB NOT NULL, expires REAL NOT NULL, "
-                "etag TEXT, last_modified TEXT)"
-            )
+        with closing(sqlite3.connect(self.cache_path)) as connection:
+            with connection:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS tile_cache "
+                    "(url TEXT PRIMARY KEY, image BLOB NOT NULL, expires REAL NOT NULL, "
+                    "etag TEXT, last_modified TEXT)"
+                )
         super().__init__(*args, **kwargs)
 
     def pre_cache(self):
@@ -54,11 +56,12 @@ class CachedTkinterMapView(TkinterMapView):
         url = tile_server.replace("{x}", str(x)).replace("{y}", str(y)).replace("{z}", str(zoom))
         now = time.time()
         with self.cache_lock:
-            with sqlite3.connect(self.cache_path) as connection:
-                row = connection.execute(
-                    "SELECT image, expires, etag, last_modified FROM tile_cache WHERE url=?",
-                    (url,),
-                ).fetchone()
+            with closing(sqlite3.connect(self.cache_path)) as connection:
+                with connection:
+                    row = connection.execute(
+                        "SELECT image, expires, etag, last_modified FROM tile_cache WHERE url=?",
+                        (url,),
+                    ).fetchone()
 
         if row and row[1] > now:
             return io.BytesIO(row[0])
@@ -74,24 +77,26 @@ class CachedTkinterMapView(TkinterMapView):
             if response.status_code == 304 and row:
                 expiry = self._expiry(response.headers, now)
                 with self.cache_lock:
-                    with sqlite3.connect(self.cache_path) as connection:
-                        connection.execute(
-                            "UPDATE tile_cache SET expires=? WHERE url=?",
-                            (expiry, url),
-                        )
+                    with closing(sqlite3.connect(self.cache_path)) as connection:
+                        with connection:
+                            connection.execute(
+                                "UPDATE tile_cache SET expires=? WHERE url=?",
+                                (expiry, url),
+                            )
                 return io.BytesIO(row[0])
 
             response.raise_for_status()
             image_data = response.content
             expiry = self._expiry(response.headers, now)
             with self.cache_lock:
-                with sqlite3.connect(self.cache_path) as connection:
-                    connection.execute(
-                        "INSERT OR REPLACE INTO tile_cache "
-                        "(url, image, expires, etag, last_modified) VALUES (?, ?, ?, ?, ?)",
-                        (url, image_data, expiry, response.headers.get("ETag"),
-                         response.headers.get("Last-Modified")),
-                    )
+                with closing(sqlite3.connect(self.cache_path)) as connection:
+                    with connection:
+                        connection.execute(
+                            "INSERT OR REPLACE INTO tile_cache "
+                            "(url, image, expires, etag, last_modified) VALUES (?, ?, ?, ?, ?)",
+                            (url, image_data, expiry, response.headers.get("ETag"),
+                             response.headers.get("Last-Modified")),
+                        )
             return io.BytesIO(image_data)
         except Exception:
             if row:
