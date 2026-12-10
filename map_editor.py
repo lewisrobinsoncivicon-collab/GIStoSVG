@@ -671,6 +671,8 @@ class MapEditor:
         return self.map_widget.mouse_click(event)
 
     def _canvas_mouse_move(self, event):
+        if self._editor_click_claimed:
+            return "break"
         if self.active_drag_type == "vertex" and self.active_vertex is not None:
             self._drag_vertex(self.active_vertex, event)
             return "break"
