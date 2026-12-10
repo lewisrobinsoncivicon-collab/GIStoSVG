@@ -97,10 +97,8 @@ class GIS2SVG:
                          highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x", pady=(0, 14))
         self._load_brand_logo(brand, height=46)
-        tk.Label(brand, text="GIS  /  MAPPING  /  DATA", bg="#ffffff", fg="#008b87",
-                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=20)
-        tk.Label(brand, text="PROFESSIONAL GIS WORKSPACE", bg="#ffffff", fg="#526773",
-                 font=("Segoe UI", 9, "bold")).pack(side="right")
+        tk.Label(brand, text="GIS and SVG Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=20)
+        self._load_civicon_app_icon(brand)
         ttk.Label(main, text="GIS to SVG Converter", font=("Segoe UI", 18, "bold")).pack(anchor="w")
         ttk.Label(main, text="Convert, edit and export GIS layers using familiar file formats.", wraplength=700).pack(anchor="w", pady=(4, 16))
         f = ttk.LabelFrame(main, text="1. Input", padding=12)
@@ -304,6 +302,18 @@ class GIS2SVG:
         except Exception:
             tk.Label(parent, text="CIVICON", bg="#ffffff", fg="#102b3a",
                      font=("Segoe UI", 21, "bold")).pack(side="left")
+
+    def _load_civicon_app_icon(self, parent):
+        try:
+            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+            source = Image.open(base / "assets" / "CiviconLogoTransparent.png").convert("RGBA")
+            side = min(source.height, source.width)
+            mark = source.crop((0, 0, side, side)).resize((40, 40), Image.Resampling.LANCZOS)
+            self.app_icon = ImageTk.PhotoImage(mark)
+            tk.Label(parent, image=self.app_icon, bg="#ffffff", bd=0).pack(side="right")
+            self.root.iconphoto(True, self.app_icon)
+        except Exception:
+            pass
 
     def import_svg_to_editor(self):
         path = filedialog.askopenfilename(
