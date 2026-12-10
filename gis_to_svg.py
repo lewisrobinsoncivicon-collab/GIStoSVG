@@ -55,6 +55,21 @@ class GIS2SVG:
         self.status.pack(side="left", padx=12)
         ttk.Label(main, text="Supports points, lines, polygons and multi-geometries. A .gdb is a folder; select the folder ending in .gdb.", wraplength=700, foreground="#555").pack(anchor="w", pady=(10, 0))
 
+    def choose_output(self):
+        """Let the user choose the destination SVG file."""
+        initial = self.output_var.get().strip() or "output.svg"
+        path = filedialog.asksaveasfilename(
+            title="Save SVG as",
+            defaultextension=".svg",
+            initialfile=Path(initial).name,
+            initialdir=str(Path(initial).parent) if Path(initial).parent.exists() else None,
+            filetypes=[("SVG files", "*.svg"), ("All files", "*.*")],
+        )
+        if path:
+            if not path.lower().endswith(".svg"):
+                path += ".svg"
+            self.output_var.set(path)
+
     def choose_input(self):
         path = filedialog.askopenfilename(title="Choose GeoJSON", filetypes=[("GeoJSON", "*.geojson *.json"), ("All files", "*.*")])
         if not path:
