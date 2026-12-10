@@ -24,7 +24,7 @@ jobs:
       - name: Install build dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install geopandas pyogrio pyinstaller
+          python -m pip install geopandas pyogrio tkintermapview pillow pyinstaller
 
       - name: Build standalone Windows executable
         shell: pwsh
@@ -35,6 +35,11 @@ jobs:
             --collect-all pyogrio `
             --collect-all pyproj `
             --collect-all shapely `
+            --collect-all tkintermapview `
+            --collect-all PIL `
+            --collect-all geopy `
+            --collect-all certifi `
+            --collect-all pyperclip `
             gis_to_svg.py
 
       - name: Upload executable
