@@ -1135,9 +1135,10 @@ class MapEditor:
         self.open_attribute_form(polygon, feature_index)
 
 
-    def import_svg(self):
-        path = filedialog.askopenfilename(parent=self.window, title="Import GIS SVG",
-            filetypes=[("SVG files", "*.svg"), ("All files", "*.*")])
+    def import_svg(self, path=None):
+        if path is None:
+            path = filedialog.askopenfilename(parent=self.window, title="Import GIS SVG",
+                filetypes=[("SVG files", "*.svg"), ("All files", "*.*")])
         if not path:
             return
         try:
@@ -1183,6 +1184,42 @@ class MapEditor:
             return "".join(self._svg_geometry_markup(part, tx, ty) for part in geom.geoms)
         return ""
 
+    def _capture_map_background_png(self):
+        self.window.update_idletasks()
+        self.map_widget.canvas.update()
+        canvas = self.map_widget.canvas
+        hidden = set(self._handle_items.keys())
+        # Hide transient editing handles from the exported map image.
+        for marker in [self._vertex_preview] + list(self.vertex_markers) + list(self.curve_markers):
+            if marker is None:
+                continue
+            for attr in ("polygon", "big_circle", "text"):
+                item = getattr(marker, attr, None)
+                if item:
+                    hidden.add(item)
+        old_states = {}
+        try:
+            for item in hidden:
+                try:
+                    old_states[item] = canvas.itemcget(item, "state")
+                    canvas.itemconfigure(item, state="hidden")
+                except Exception:
+                    pass
+            self.window.update()
+            bbox = (canvas.winfo_rootx(), canvas.winfo_rooty(),
+                    canvas.winfo_rootx() + canvas.winfo_width(),
+                    canvas.winfo_rooty() + canvas.winfo_height())
+            image = ImageGrab.grab(bbox=bbox)
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+            return image.width, image.height, base64.b64encode(output.getvalue()).decode("ascii")
+        finally:
+            for item, state in old_states.items():
+                try:
+                    canvas.itemconfigure(item, state=state)
+                except Exception:
+                    pass
+
     def save_svg(self):
         path = filedialog.asksaveasfilename(parent=self.window, title="Save edited layer as SVG",
             initialfile="edited_layer.svg", defaultextension=".svg",
@@ -1192,34 +1229,53 @@ class MapEditor:
         try:
             if self.gdf.empty:
                 raise ValueError("There are no features to export.")
-            minx, miny, maxx, maxy = self.gdf.total_bounds
-            dx, dy = max(maxx-minx, 1e-12), max(maxy-miny, 1e-12)
-            scale = min(960.0/dx, 960.0/dy)
-            ox, oy = (1000.0-dx*scale)/2, (1000.0-dy*scale)/2
-            tx = lambda x: ox + (x-minx)*scale
-            ty = lambda y: 1000.0 - (oy + (y-miny)*scale)
-            elements = []
-            for _, row in self.gdf.iterrows():
-                geom = row[self.geometry_name]
-                attrs = {}
-                for col in self.gdf.columns:
-                    if col == self.geometry_name:
-                        continue
-                    value = row[col]
-                    attrs[str(col)] = None if pd.isna(value) else (value.item() if hasattr(value, "item") else value)
-                metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
-                    f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
-                markup = self._svg_geometry_markup(geom, tx, ty)
-                if markup:
-                    elements.append(f"<g{metadata}>{markup}</g>")
             crs = html.escape(self.gdf.crs.to_wkt() if self.gdf.crs else "EPSG:4326", quote=True)
-            svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\n'
-                '<g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round">\n'
-                + "\n".join(elements) + '\n</g>\n</svg>\n')
+            elements = []
+            if self.include_background_var.get():
+                width, height, image_data = self._capture_map_background_png()
+                for _, row in self.gdf.iterrows():
+                    geom = row[self.geometry_name]
+                    attrs = {}
+                    for col in self.gdf.columns:
+                        if col == self.geometry_name:
+                            continue
+                        value = row[col]
+                        attrs[str(col)] = None if pd.isna(value) else (value.item() if hasattr(value, "item") else value)
+                    metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
+                        f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
+                    elements.append(f'<g opacity="0" pointer-events="none"{metadata}/>')
+                svg = ('<?xml version="1.0" encoding="UTF-8"?>\\n'
+                    f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}" data-crs-wkt="{crs}">\\n'
+                    f'<image x="0" y="0" width="{width}" height="{height}" href="data:image/png;base64,{image_data}" xlink:href="data:image/png;base64,{image_data}"/>\\n'
+                    + "\\n".join(elements) + '\\n</svg>\\n')
+            else:
+                minx, miny, maxx, maxy = self.gdf.total_bounds
+                dx, dy = max(maxx-minx, 1e-12), max(maxy-miny, 1e-12)
+                scale = min(960.0/dx, 960.0/dy)
+                ox, oy = (1000.0-dx*scale)/2, (1000.0-dy*scale)/2
+                tx = lambda x: ox + (x-minx)*scale
+                ty = lambda y: 1000.0 - (oy + (y-miny)*scale)
+                for _, row in self.gdf.iterrows():
+                    geom = row[self.geometry_name]
+                    attrs = {}
+                    for col in self.gdf.columns:
+                        if col == self.geometry_name:
+                            continue
+                        value = row[col]
+                        attrs[str(col)] = None if pd.isna(value) else (value.item() if hasattr(value, "item") else value)
+                    metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
+                        f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
+                    markup = self._svg_geometry_markup(geom, tx, ty)
+                    if markup:
+                        elements.append(f"<g{metadata}>{markup}</g>")
+                svg = ('<?xml version="1.0" encoding="UTF-8"?>\\n'
+                    f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\\n'
+                    '<g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round">\\n'
+                    + "\\n".join(elements) + '\\n</g>\\n</svg>\\n')
             Path(path).write_text(svg, encoding="utf-8")
-            self.status_var.set(f"Exported {len(elements):,} features to SVG.")
-            self._showinfo("SVG saved", f"Saved editable GIS SVG to:\n{path}")
+            self.status_var.set(f"Exported {len(self.gdf):,} features to SVG.")
+            mode = "with the current map background" if self.include_background_var.get() else "with editable vector shapes"
+            self._showinfo("SVG saved", f"Saved SVG {mode} to:\\n{path}")
         except Exception as exc:
             self._showerror("Could not save SVG", str(exc))
 
