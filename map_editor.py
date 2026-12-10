@@ -73,6 +73,7 @@ class MapEditor:
             height=650,
             corner_radius=0,
             database_path=str(cache_dir / "map_tiles.db"),
+            user_agent="GIS-to-SVG-Converter/1.0",
         )
         self.map_widget.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         if hasattr(self.map_widget, "set_user_agent"):
