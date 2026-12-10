@@ -267,7 +267,7 @@ class MapEditor:
                     geometry=self.geometry_name,
                     crs="EPSG:4326",
                 )
-                self.draw_existing_features()
+                self._add_polygon(polygon)
                 dialog.destroy()
                 self.status_var.set(f"New polygon added. Layer now contains {len(self.gdf):,} features. Save to a new GeoJSON file.")
             except Exception as exc:
