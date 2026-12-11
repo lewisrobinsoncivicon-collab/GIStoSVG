@@ -11,7 +11,6 @@ import geopandas as gpd
 import pandas as pd
 from PIL import Image, ImageTk
 from shapely import wkt as shapely_wkt
-import geopandas as gpd
 
 from map_editor import MapEditor
 
@@ -105,7 +104,7 @@ class GIS2SVG:
         window_id = canvas.create_window((0, 0), window=main, anchor="nw")
         main.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window_id, width=event.width))
-        canvas.bind_all("<MouseWheel>", lambda event: canvas.yview_scroll(int(-event.delta / 120), "units"))
+        canvas.bind_all("<MouseWheel>", lambda event: canvas.yview_scroll(int(-event.delta / 120), "units") if event.widget.winfo_toplevel() == self.root else None)
         brand = tk.Frame(main, bg="#ffffff", padx=18, pady=12,
                          highlightbackground="#d8e2e5", highlightthickness=1)
         brand.pack(fill="x", pady=(0, 14))
