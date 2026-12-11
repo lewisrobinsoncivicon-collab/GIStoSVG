@@ -224,7 +224,7 @@ class GIS2SVG:
             messagebox.showerror("Could not read input", self.error_message(e))
 
     def load_layer(self, _event=None):
-        if not self.source:
+        if not self.source or Path(self.source).suffix.lower() == ".svg":
             return
         try:
             name = self.layer_var.get()
