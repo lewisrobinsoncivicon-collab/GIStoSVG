@@ -1274,6 +1274,17 @@ class MapEditor:
             raw = "shape_" + raw
         return raw
 
+    def _map_canvas_point(self, lon, lat):
+        zoom = round(self.map_widget.zoom)
+        tile_x, tile_y = decimal_to_osm(lat, lon, zoom)
+        left, top = self.map_widget.upper_left_tile_pos
+        right, bottom = self.map_widget.lower_right_tile_pos
+        span_x = max(right - left, 1e-12)
+        span_y = max(bottom - top, 1e-12)
+        x = (tile_x - left) / span_x * self.map_widget.canvas.winfo_width()
+        y = (tile_y - top) / span_y * self.map_widget.canvas.winfo_height()
+        return x, y
+
     def _map_canvas_geometry_markup(self, geom):
         if geom is None or geom.is_empty:
             return ""
@@ -1282,7 +1293,7 @@ class MapEditor:
             parts = [geom.exterior, *geom.interiors]
             paths = []
             for ring in parts:
-                points = [self.map_widget.convert_coordinates_to_canvas(lat, lon)
+                points = [self._map_canvas_point(lon, lat)
                           for lon, lat, *_ in ring.coords]
                 if points:
                     paths.append("M " + " L ".join(f"{x:.2f},{y:.2f}" for x, y in points) + " Z")
@@ -1295,7 +1306,7 @@ class MapEditor:
             d = "M " + " L ".join(f"{x:.2f},{y:.2f}" for x, y in points)
             return f'<path d="{d}" fill="none" stroke="#23415f" stroke-width="2"/>'
         if kind == "Point":
-            x, y = self.map_widget.convert_coordinates_to_canvas(geom.y, geom.x)
+            x, y = self._map_canvas_point(geom.x, geom.y)
             return f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4" fill="#e34a33" stroke="#ffffff" stroke-width="1"/>'
         if hasattr(geom, "geoms"):
             return "".join(self._map_canvas_geometry_markup(part) for part in geom.geoms)
@@ -1326,7 +1337,7 @@ class MapEditor:
             bbox = (canvas.winfo_rootx(), canvas.winfo_rooty(),
                     canvas.winfo_rootx() + canvas.winfo_width(),
                     canvas.winfo_rooty() + canvas.winfo_height())
-            image = ImageGrab.grab(bbox=bbox, all_screens=True)
+            image = ImageGrab.grab(bbox=bbox, all_screens=True, include_layered_windows=True)
             output = io.BytesIO()
             image.save(output, format="PNG")
             return image.width, image.height, base64.b64encode(output.getvalue()).decode("ascii")
