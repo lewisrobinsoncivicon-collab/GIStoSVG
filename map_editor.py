@@ -230,37 +230,41 @@ class MapEditor:
         tk.Label(brand, text="GIS and SVG Tool", bg="#ffffff", fg="#173746", font=("Segoe UI", 12, "bold")).pack(side="left", padx=18)
         self._load_civicon_app_icon(brand)
 
-        toolbar = ttk.Frame(self.window, padding=(10, 9, 10, 5))
+        toolbar = ttk.Frame(self.window, padding=(10, 8, 10, 3))
         toolbar.pack(fill="x")
-        ttk.Label(toolbar, text="BACKGROUND", style="Toolbar.TLabel").pack(side="left", padx=(0, 7))
+        toolrow1 = ttk.Frame(toolbar)
+        toolrow1.pack(fill="x", pady=(0, 4))
+        ttk.Label(toolrow1, text="BACKGROUND", style="Toolbar.TLabel").pack(side="left", padx=(0, 7))
         self.basemap_var = tk.StringVar(value="Road")
-        self.basemap_combo = ttk.Combobox(toolbar, textvariable=self.basemap_var,
-            values=list(self.BASEMAPS), state="readonly", width=17)
-        self.basemap_combo.pack(side="left", padx=(0, 12))
+        self.basemap_combo = ttk.Combobox(toolrow1, textvariable=self.basemap_var,
+            values=list(self.BASEMAPS), state="readonly", width=15)
+        self.basemap_combo.pack(side="left", padx=(0, 10))
         self.basemap_combo.bind("<<ComboboxSelected>>", lambda _e: self.set_basemap(self.basemap_var.get()))
-        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
         self.action_buttons = {}
-        self._add_action_button(toolbar, "draw", "Draw polygon", self.start_drawing)
-        ttk.Button(toolbar, text="Finish", command=self.finish_drawing, style="Tool.TButton").pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Undo", command=self.undo, style="Tool.TButton").pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Cancel", command=self.cancel_action, style="Tool.TButton").pack(side="left", padx=3)
-        ttk.Separator(toolbar, orient="vertical").pack(side="left", fill="y", padx=5)
-        self._add_action_button(toolbar, "vertices", "Edit points", self.toggle_vertex_edit)
-        self._add_action_button(toolbar, "move", "Move polygon", self.start_move_polygon)
-        self._add_action_button(toolbar, "add_vertex", "Add point", self.start_add_vertex)
-        self._add_action_button(toolbar, "curve", "Curve edge", self.toggle_curve_edit)
-        ttk.Button(toolbar, text="Edit attributes", command=self.edit_selected_attributes, style="Tool.TButton").pack(side="left", padx=3)
-        ttk.Button(toolbar, text="Delete polygon", command=self.delete_selected, style="Tool.TButton").pack(side="left", padx=3)
-        filebar = ttk.Frame(self.window, padding=(8, 0, 8, 5))
+        self._add_action_button(toolrow1, "draw", "Draw polygon", self.start_drawing)
+        ttk.Button(toolrow1, text="Finish", command=self.finish_drawing, style="Tool.TButton").pack(side="left", padx=3)
+        ttk.Button(toolrow1, text="Undo", command=self.undo, style="Tool.TButton").pack(side="left", padx=3)
+        ttk.Button(toolrow1, text="Cancel", command=self.cancel_action, style="Tool.TButton").pack(side="left", padx=3)
+        toolrow2 = ttk.Frame(toolbar)
+        toolrow2.pack(fill="x")
+        self._add_action_button(toolrow2, "vertices", "Edit points", self.toggle_vertex_edit)
+        self._add_action_button(toolrow2, "move", "Move polygon", self.start_move_polygon)
+        self._add_action_button(toolrow2, "add_vertex", "Add point", self.start_add_vertex)
+        self._add_action_button(toolrow2, "curve", "Curve edge", self.toggle_curve_edit)
+        ttk.Button(toolrow2, text="Edit attributes", command=self.edit_selected_attributes, style="Tool.TButton").pack(side="left", padx=3)
+        ttk.Button(toolrow2, text="Delete polygon", command=self.delete_selected, style="Tool.TButton").pack(side="left", padx=3)
+        filebar = ttk.Frame(self.window, padding=(8, 2, 8, 5))
         filebar.pack(fill="x")
-        ttk.Label(filebar, text="FILE").pack(side="left", padx=(0, 8))
-        ttk.Button(filebar, text="Import SVG…", command=self.import_svg, style="Toolbar.TButton").pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save GeoJSON…", command=self.save_geojson, style="Toolbar.TButton").pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save SVG…", command=self.save_svg, style="Toolbar.TButton").pack(side="left", padx=3)
-        ttk.Button(filebar, text="Save File Geodatabase…", command=self.save_gdb, style="Toolbar.TButton").pack(side="left", padx=3)
+        filerow = ttk.Frame(filebar)
+        filerow.pack(fill="x")
+        ttk.Label(filerow, text="FILE").pack(side="left", padx=(0, 8))
+        ttk.Button(filerow, text="Import SVG…", command=self.import_svg, style="Toolbar.TButton").pack(side="left", padx=3)
+        ttk.Button(filerow, text="Save GeoJSON…", command=self.save_geojson, style="Toolbar.TButton").pack(side="left", padx=3)
+        ttk.Button(filerow, text="Save SVG…", command=self.save_svg, style="Toolbar.TButton").pack(side="left", padx=3)
+        ttk.Button(filerow, text="Save File Geodatabase…", command=self.save_gdb, style="Toolbar.TButton").pack(side="left", padx=3)
         self.include_background_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(filebar, text="Include current map background in SVG",
-                        variable=self.include_background_var).pack(side="left", padx=(16, 4))
+                        variable=self.include_background_var).pack(anchor="w", padx=(52, 4), pady=(2, 0))
 
         self.mode_var = tk.StringVar(value="READY  |  Select a polygon or choose a tool")
         self.mode_banner = ttk.Label(
@@ -1259,6 +1263,44 @@ class MapEditor:
             return "".join(self._svg_geometry_markup(part, tx, ty) for part in geom.geoms)
         return ""
 
+    def _shape_svg_id(self, row, index):
+        value = row.get("Location Code")
+        raw = "" if value is None or pd.isna(value) else str(value).strip()
+        raw = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw)
+        raw = re.sub(r"_+", "_", raw).strip("_.-")
+        if not raw:
+            raw = f"shape_{index}"
+        if not re.match(r"[A-Za-z_]", raw):
+            raw = "shape_" + raw
+        return raw
+
+    def _map_canvas_geometry_markup(self, geom):
+        if geom is None or geom.is_empty:
+            return ""
+        kind = geom.geom_type
+        if kind == "Polygon":
+            parts = [geom.exterior, *geom.interiors]
+            paths = []
+            for ring in parts:
+                points = [self.map_widget.convert_coordinates_to_canvas(lat, lon)
+                          for lon, lat, *_ in ring.coords]
+                if points:
+                    paths.append("M " + " L ".join(f"{x:.2f},{y:.2f}" for x, y in points) + " Z")
+            return f'<path d="{" ".join(paths)}" fill="#d9e7f5" fill-opacity="0.58" stroke="#23415f" stroke-width="2" fill-rule="evenodd"/>'
+        if kind in ("LineString", "LinearRing"):
+            points = [self.map_widget.convert_coordinates_to_canvas(lat, lon)
+                      for lon, lat, *_ in geom.coords]
+            if len(points) < 2:
+                return ""
+            d = "M " + " L ".join(f"{x:.2f},{y:.2f}" for x, y in points)
+            return f'<path d="{d}" fill="none" stroke="#23415f" stroke-width="2"/>'
+        if kind == "Point":
+            x, y = self.map_widget.convert_coordinates_to_canvas(geom.y, geom.x)
+            return f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4" fill="#e34a33" stroke="#ffffff" stroke-width="1"/>'
+        if hasattr(geom, "geoms"):
+            return "".join(self._map_canvas_geometry_markup(part) for part in geom.geoms)
+        return ""
+
     def _capture_map_background_png(self):
         self.window.update_idletasks()
         self.map_widget.canvas.update()
@@ -1284,7 +1326,7 @@ class MapEditor:
             bbox = (canvas.winfo_rootx(), canvas.winfo_rooty(),
                     canvas.winfo_rootx() + canvas.winfo_width(),
                     canvas.winfo_rooty() + canvas.winfo_height())
-            image = ImageGrab.grab(bbox=bbox)
+            image = ImageGrab.grab(bbox=bbox, all_screens=True)
             output = io.BytesIO()
             image.save(output, format="PNG")
             return image.width, image.height, base64.b64encode(output.getvalue()).decode("ascii")
@@ -1308,7 +1350,20 @@ class MapEditor:
             elements = []
             if self.include_background_var.get():
                 width, height, image_data = self._capture_map_background_png()
-                for _, row in self.gdf.iterrows():
+                elements.append(
+                    f'<image x="0" y="0" width="{width}" height="{height}" '
+                    f'href="data:image/png;base64,{image_data}" '
+                    f'xlink:href="data:image/png;base64,{image_data}"/>'
+                )
+                elements.append(
+                    f'<rect x="5" y="{height-23}" width="{min(width-10, 980)}" height="18" '
+                    'fill="#ffffff" fill-opacity="0.88"/>'
+                )
+                elements.append(
+                    f'<text x="10" y="{height-10}" font-family="Arial" font-size="10" fill="#263238">'
+                    f'{html.escape(self.attribution.cget("text"))}</text>'
+                )
+                for index, (_, row) in enumerate(self.gdf.iterrows(), 1):
                     geom = row[self.geometry_name]
                     attrs = {}
                     for col in self.gdf.columns:
@@ -1316,14 +1371,16 @@ class MapEditor:
                             continue
                         value = row[col]
                         attrs[str(col)] = None if pd.isna(value) else (value.item() if hasattr(value, "item") else value)
-                    metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
-                        f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
-                    elements.append(f'<g opacity="0" pointer-events="none"{metadata}/>')
+                    metadata = (
+                        f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
+                        f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"'
+                    )
+                    shape_id = html.escape(self._shape_svg_id(row, index), quote=True)
+                    markup = self._map_canvas_geometry_markup(geom)
+                    elements.append(f'<g id="{shape_id}"{metadata}>{markup}</g>')
                 svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                    f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}" data-crs-wkt="{crs}">\n'
-                    f'<image x="0" y="0" width="{width}" height="{height}" href="data:image/png;base64,{image_data}" xlink:href="data:image/png;base64,{image_data}"/>\n'
-                    f'<rect x="5" y="{height-23}" width="{min(width-10, 980)}" height="18" fill="#ffffff" fill-opacity="0.88"/>\n'
-                    f'<text x="10" y="{height-10}" font-family="Arial" font-size="10" fill="#263238">{html.escape(self.attribution.cget("text"))}</text>\n'
+                    f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    f'width="{width}" height="{height}" viewBox="0 0 {width} {height}" data-crs-wkt="{crs}">\n'
                     + "\n".join(elements) + '\n</svg>\n')
             else:
                 minx, miny, maxx, maxy = self.gdf.total_bounds
@@ -1332,7 +1389,7 @@ class MapEditor:
                 ox, oy = (1000.0-dx*scale)/2, (1000.0-dy*scale)/2
                 tx = lambda x: ox + (x-minx)*scale
                 ty = lambda y: 1000.0 - (oy + (y-miny)*scale)
-                for _, row in self.gdf.iterrows():
+                for index, (_, row) in enumerate(self.gdf.iterrows(), 1):
                     geom = row[self.geometry_name]
                     attrs = {}
                     for col in self.gdf.columns:
@@ -1340,17 +1397,21 @@ class MapEditor:
                             continue
                         value = row[col]
                         attrs[str(col)] = None if pd.isna(value) else (value.item() if hasattr(value, "item") else value)
-                    metadata = (f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
-                        f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"')
+                    metadata = (
+                        f' data-geometry-wkt="{html.escape(geom.wkt, quote=True)}"'
+                        f' data-attributes="{html.escape(json.dumps(attrs, default=str), quote=True)}"'
+                    )
                     markup = self._svg_geometry_markup(geom, tx, ty)
                     if markup:
-                        elements.append(f"<g{metadata}>{markup}</g>")
+                        shape_id = html.escape(self._shape_svg_id(row, index), quote=True)
+                        elements.append(f'<g id="{shape_id}"{metadata}>{markup}</g>')
                 svg = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                    f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\n'
+                    f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    f'width="1000" height="1000" viewBox="0 0 1000 1000" data-crs-wkt="{crs}">\n'
                     '<g fill="#d9e7f5" stroke="#23415f" stroke-width="1" stroke-linejoin="round">\n'
                     + "\n".join(elements) + '\n</g>\n</svg>\n')
             Path(path).write_text(svg, encoding="utf-8")
-            self.status_var.set(f"Exported {len(self.gdf):,} features to SVG.")
+            self.status_var.set(f"Exported {len(self.gdf):,} shapes to SVG.")
             mode = "with the current map background" if self.include_background_var.get() else "with editable vector shapes"
             self._showinfo("SVG saved", f"Saved SVG {mode} to:\n{path}")
         except Exception as exc:
