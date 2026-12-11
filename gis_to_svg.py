@@ -2,6 +2,7 @@ import html
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -9,6 +10,8 @@ from tkinter import filedialog, messagebox, ttk
 import geopandas as gpd
 import pandas as pd
 from PIL import Image, ImageTk
+from shapely import wkt as shapely_wkt
+import geopandas as gpd
 
 from map_editor import MapEditor
 
@@ -322,8 +325,40 @@ class GIS2SVG:
         )
         if not path:
             return
-        self.svg_editor = MapEditor(self.root, None, None, self.output_base_path())
-        self.svg_editor.import_svg(path)
+        try:
+            root = ET.parse(path).getroot()
+            crs_text = root.attrib.get("data-crs-wkt") or root.attrib.get("data-crs") or "EPSG:4326"
+            records = []
+            for node in root.iter():
+                geometry_text = node.attrib.get("data-geometry-wkt")
+                if not geometry_text:
+                    continue
+                row = json.loads(node.attrib.get("data-attributes", "{}"))
+                shape_id = node.attrib.get("id")
+                if "Location Code" not in row and shape_id:
+                    row["Location Code"] = shape_id
+                row["geometry"] = shapely_wkt.loads(geometry_text)
+                records.append(row)
+            if not records:
+                raise ValueError("This SVG does not contain embedded GIS geometry. Import SVG files previously exported by GIS and SVG Tool.")
+            self.gdf = gpd.GeoDataFrame(records, geometry="geometry", crs=crs_text)
+            self.source = path
+            self.file_label.config(text=path)
+            self.output_var.set(str(Path(path).with_suffix("")))
+            self.layers = ["SVG shapes"]
+            self.layer_combo["values"] = self.layers
+            self.layer_combo.current(0)
+            fields = [str(column) for column in self.gdf.columns if column != self.gdf.geometry.name]
+            if not fields:
+                raise ValueError("The SVG contains no shape attributes to use as IDs.")
+            self.field_combo["values"] = fields
+            preferred = next((i for i, field in enumerate(fields)
+                              if field.strip().casefold() == "location code"), 0)
+            self.field_combo.current(preferred)
+            self.status.config(text=f"{len(self.gdf):,} SVG shapes loaded | {len(fields)} attributes")
+        except Exception as exc:
+            self.gdf = None
+            messagebox.showerror("Could not import SVG", self.error_message(exc), parent=self.root)
 
     def open_map_editor(self):
         """Open the map editor with the loaded layer or an empty editable layer."""
