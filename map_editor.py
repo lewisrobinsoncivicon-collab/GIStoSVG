@@ -63,7 +63,12 @@ class CachedTkinterMapView(TkinterMapView):
         return now + 7 * 24 * 60 * 60
 
     def request_image_from_server(self, tile_server, zoom, x, y):
+        # Keep vector drawing zoomable beyond the source imagery's native detail.
+        native_zoom = min(int(zoom), int(getattr(self, "native_max_zoom", 19)))
+        scale = 2 ** max(0, int(zoom) - native_zoom)
+        parent_x, parent_y = x // scale, y // scale
         url = tile_server.replace("{x}", str(x)).replace("{y}", str(y)).replace("{z}", str(zoom))
+        request_url = tile_server.replace("{x}", str(parent_x)).replace("{y}", str(parent_y)).replace("{z}", str(native_zoom))
         now = time.time()
         with self.cache_lock:
             with closing(sqlite3.connect(self.cache_path)) as connection:
@@ -83,7 +88,7 @@ class CachedTkinterMapView(TkinterMapView):
             headers["If-Modified-Since"] = row[3]
 
         try:
-            response = requests.get(url, headers=headers, timeout=20)
+            response = requests.get(request_url, headers=headers, timeout=20)
             if response.status_code == 304 and row:
                 expiry = self._expiry(response.headers, now)
                 with self.cache_lock:
@@ -96,7 +101,17 @@ class CachedTkinterMapView(TkinterMapView):
                 return io.BytesIO(row[0])
 
             response.raise_for_status()
-            image_data = response.content
+            image = Image.open(io.BytesIO(response.content)).convert("RGB")
+            if scale > 1:
+                tile_size = 256
+                offset_x = (x % scale) * tile_size // scale
+                offset_y = (y % scale) * tile_size // scale
+                crop_size = max(1, tile_size // scale)
+                image = image.crop((offset_x, offset_y, offset_x + crop_size, offset_y + crop_size))
+                image = image.resize((tile_size, tile_size), Image.Resampling.BILINEAR)
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+            image_data = output.getvalue()
             expiry = self._expiry(response.headers, now)
             with self.cache_lock:
                 with closing(sqlite3.connect(self.cache_path)) as connection:
@@ -271,7 +286,8 @@ class MapEditor:
             user_agent="GIS-to-SVG-Converter/1.0",
         )
         self.map_widget.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        self.map_widget.set_tile_server(self.BASEMAPS["Road"][0], max_zoom=self.BASEMAPS["Road"][2])
+        self.map_widget.set_tile_server(self.BASEMAPS["Road"][0], max_zoom=22)
+        self.map_widget.native_max_zoom = self.BASEMAPS["Road"][2]
         self.map_widget.add_left_click_map_command(self.map_clicked)
 
         # A first-priority bindtag intercepts edit gestures before TkinterMapView
@@ -335,7 +351,8 @@ class MapEditor:
 
     def set_basemap(self, name):
         tile_url, attribution, max_zoom = self.BASEMAPS[name]
-        self.map_widget.set_tile_server(tile_url, max_zoom=max_zoom)
+        self.map_widget.set_tile_server(tile_url, max_zoom=22)
+        self.map_widget.native_max_zoom = max_zoom
         self.attribution.config(text=attribution)
         self.status_var.set(f"{name} background selected.")
         self.mode_var.set("READY  |  Select a polygon or choose a tool")
